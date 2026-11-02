@@ -71,6 +71,9 @@ class ChatRouter:
     default_model: str = ""
     models: list[str] = field(default_factory=list)
     rules: list[RouterRule] = field(default_factory=list)
+    # When a rule escalates away from default_model, also ask default_model and
+    # log both answers (feedback.log_router_disagreement). The user sees only the routed answer.
+    shadow_default: bool = False
 
 
 @dataclass
@@ -197,18 +200,33 @@ class ChatRegistry:
             resolved_tier,
         )
 
-    def route_prompt(self, router: ChatRouter, prompt: str) -> list[str]:
+    def match_rule(self, router: ChatRouter, prompt: str) -> tuple[str, RouterRule] | None:
         prompt_lower = prompt.lower()
+        for rule in router.rules:
+            for keyword in rule.keywords:
+                if keyword in prompt_lower:
+                    return keyword, rule
+        return None
+
+    def route_prompt(self, router: ChatRouter, prompt: str) -> list[str]:
         if router.strategy == "ensemble":
             return list(router.models)
-        for rule in router.rules:
-            if any(keyword in prompt_lower for keyword in rule.keywords):
-                return [rule.model]
+        matched = self.match_rule(router, prompt)
+        if matched:
+            return [matched[1].model]
         if router.default_model:
             return [router.default_model]
         if router.rules:
             return [router.rules[0].model]
         return []
+
+    def shadow_model(self, router: ChatRouter, routed: list[str]) -> str | None:
+        """Default model to ask in the background when a rule escalated away from it."""
+        if not router.shadow_default or router.strategy == "ensemble" or not router.default_model:
+            return None
+        if routed == [router.default_model]:
+            return None
+        return router.default_model
 
 
 def default_registry_path() -> Path:
@@ -297,6 +315,7 @@ def load_chat_registry(config_path: Path | None = None) -> ChatRegistry:
             default_model=router.get("default_model", "") or "",
             models=list(router.get("models", []) or []),
             rules=rules,
+            shadow_default=bool(router.get("shadow_default", False)),
         )
 
     for profile in payload.get("domain_profiles", []) or []:
@@ -572,6 +591,7 @@ def run_chat(
     last_user_prompt: str = ""
     last_assistant_response: str = ""
     last_model_name: str = ""
+    last_disagreement_id: str = ""
 
     def get_history(model_key: str) -> list[dict[str, str]]:
         if model_key not in histories:
@@ -710,7 +730,8 @@ def run_chat(
                     score=score,
                     model=last_model_name,
                     text=note,
-                    metadata={"source": "chat_harness"},
+                    metadata={"source": "chat_harness",
+                              **({"disagreement_id": last_disagreement_id} if last_disagreement_id else {})},
                 )
                 labels = {1: "+1 good", -1: "-1 bad", 0: "noted"}
                 print(f"Logged: {labels[score]}" + (f" — {note}" if note else ""))
@@ -744,11 +765,7 @@ def run_chat(
         else:
             model_names = [model] if model else []
 
-        for model_name in model_names:
-            target = resolve_target(model_name)
-            provider_client = get_provider(target.provider)
-            history = get_history(target.name)
-            history.append({"role": "user", "content": user_input})
+        def ask(target: ChatModel, messages: list[dict[str, str]]):
             resolved_domain_profile, resolved_mode_profile, resolved_thinking = registry.resolve_runtime_profiles(
                 target,
                 user_input,
@@ -767,9 +784,9 @@ def run_chat(
             )
 
             async def chat_once():
-                return await provider_client.chat(
+                return await get_provider(target.provider).chat(
                     model=target.model_id,
-                    messages=history,
+                    messages=messages,
                     temperature=temperature,
                     top_p=top_p,
                     max_tokens=max_tokens,
@@ -778,7 +795,13 @@ def run_chat(
                     options=target.options,
                 )
 
-            response = asyncio.run(chat_once())
+            return asyncio.run(chat_once())
+
+        for model_name in model_names:
+            target = resolve_target(model_name)
+            history = get_history(target.name)
+            history.append({"role": "user", "content": user_input})
+            response = ask(target, history)
             if response.error:
                 print(f"[{target.name}] error: {response.error}")
                 continue
@@ -787,8 +810,27 @@ def run_chat(
             last_user_prompt = user_input
             last_assistant_response = response.text
             last_model_name = target.name
+            last_disagreement_id = ""
             label = _response_label(router_config, target)
             prefix = f"[{label}] " if label else ""
             print(f"{prefix}{response.text}\n")
+
+            shadow_name = registry.shadow_model(router_config, model_names) if router_config else None
+            if shadow_name:
+                from .feedback import log_router_disagreement
+                shadow = resolve_target(shadow_name)
+                # Same conversation the routed model saw; the shadow answer is never shown or kept in history.
+                shadow_response = ask(shadow, history[:-1])
+                matched = registry.match_rule(router_config, user_input)
+                record = log_router_disagreement(
+                    router=router_config.name,
+                    matched_keyword=matched[0] if matched else "",
+                    messages=history[:-1],
+                    routed={"model": target.name, "model_id": target.model_id, "response": response.text},
+                    shadow={"model": shadow.name, "model_id": shadow.model_id,
+                            "response": shadow_response.text or "", "error": shadow_response.error or ""},
+                )
+                last_disagreement_id = record["id"]
+                print(f"(logged {shadow.name} shadow answer as {record['id']}; /good or /bad rates the answer above)\n")
 
     return 0

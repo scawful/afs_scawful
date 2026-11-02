@@ -361,3 +361,54 @@ def test_oracle_teacher_router_defaults_to_v5_and_escalates_weak_families() -> N
     # model, so the router name must not use the label-hiding "oracle" name.
     assert _response_label(router, teacher) == "oracle-14b-teacher"
     assert _response_label(router, v5) == "oracle-9b-v5"
+
+
+def test_oracle_teacher_shadows_default_only_on_escalation() -> None:
+    registry = load_chat_registry()
+    router = registry.resolve_router("oracle-teacher")
+    assert router is not None and router.shadow_default
+    assert registry.shadow_model(router, ["oracle-14b-teacher"]) == "oracle-9b-v5"
+    assert registry.shadow_model(router, ["oracle-9b-v5"]) is None
+    keyword, rule = registry.match_rule(router, "The asar patch fails to assemble") or ("", None)
+    assert rule is not None and rule.model == "oracle-14b-teacher" and keyword
+    assert registry.shadow_model(ChatRouter(name="x", default_model="a"), ["b"]) is None
+
+
+def test_run_chat_logs_escalated_turn_with_shadow_answer(monkeypatch, tmp_path: Path) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from afs_scawful import chat_harness
+
+    calls: list[tuple[str, list[dict[str, str]]]] = []
+
+    class FakeProvider:
+        async def chat(self, *, model, messages, **_):
+            calls.append((model, [dict(m) for m in messages]))
+            return SimpleNamespace(text=f"answer from {model}", error=None)
+
+    inputs = iter(["The asar patch fails to assemble, fix it.", "/bad teacher missed the rep", "Where is the mask state?", "/exit"])
+    monkeypatch.setattr(chat_harness, "build_provider", lambda *a, **k: FakeProvider())
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setenv("ROUTER_DISAGREEMENT_LOG_DIR", str(tmp_path / "rd"))
+    monkeypatch.setenv("FEEDBACK_LOG_DIR", str(tmp_path / "fb"))
+
+    assert chat_harness.run_chat(model=None, router="oracle-teacher", provider=None, system=None, system_path=None,
+                                 temperature=0.0, top_p=1.0, max_tokens=64, thinking_tier=None) == 0
+
+    teacher_id = "gguf/zelda/qwen3-oracle-14b-v8-q4km.gguf"
+    v5_id = "gguf/zelda/oracle-9b-candidate-v5-nothink-q4km.gguf"
+    # Escalated turn: teacher answers, v5 shadows on the same messages; the plain turn has no shadow.
+    assert [model for model, _ in calls] == [teacher_id, v5_id, v5_id]
+    assert calls[1][1] == calls[0][1]
+
+    (log,) = (tmp_path / "rd").glob("disagreements_*.jsonl")
+    (record,) = [json.loads(line) for line in log.read_text().splitlines()]
+    assert record["router"] == "oracle-teacher" and record["matched_keyword"]
+    assert record["routed"] == {"model": "oracle-14b-teacher", "model_id": teacher_id, "response": f"answer from {teacher_id}"}
+    assert record["shadow"]["model"] == "oracle-9b-v5" and record["shadow"]["response"] == f"answer from {v5_id}"
+    assert record["messages"][-1]["content"].startswith("The asar patch")
+
+    (fb_log,) = (tmp_path / "fb").glob("feedback_*.jsonl")
+    (feedback,) = [json.loads(line) for line in fb_log.read_text().splitlines()]
+    assert feedback["feedback_score"] == -1 and feedback["metadata"]["disagreement_id"] == record["id"]

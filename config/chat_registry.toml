@@ -611,6 +611,7 @@ name = "oracle-teacher"
 description = "Outside-weights teacher router (docs/ORACLE_9B_V5_TEACHER_ROUTER_20260502.md): oracle-9b-v5 stays default; qwen3-oracle-14b-v8 answers only the measured weak families. Do not mutate v5 weights; response labels carry the answering model for provenance."
 strategy = "keyword"
 default_model = "oracle-9b-v5"
+shadow_default = true
 
 # Oracle-main weak family: songbank blackout (teacher passed, v5 failed)
 [[routers.rules]]

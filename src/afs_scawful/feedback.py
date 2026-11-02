@@ -76,6 +76,40 @@ def log_feedback(
     return record
 
 
+def _disagreement_dir() -> Path:
+    return Path(os.environ.get("ROUTER_DISAGREEMENT_LOG_DIR",
+                               str(_DEFAULT_FEEDBACK_DIR.parent / "router-disagreements")))
+
+
+def log_router_disagreement(
+    router: str,
+    matched_keyword: str,
+    messages: list[dict[str, str]],
+    routed: dict[str, str],
+    shadow: dict[str, str],
+) -> dict[str, Any]:
+    """Log one escalated turn with both the routed answer and the default model's shadow answer.
+
+    Unlabeled on purpose: chosen/rejected comes later from /good, /bad (feedback rows carry
+    metadata.disagreement_id) or an offline review. These are not eval items, so they can
+    feed a fresh-adapter ablation without contaminating the promotion gates.
+    """
+    record = {
+        "id": f"rd_{uuid.uuid4().hex[:12]}",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "router": router,
+        "matched_keyword": matched_keyword,
+        "messages": messages,
+        "routed": routed,
+        "shadow": shadow,
+    }
+    d = _disagreement_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    with (d / f"disagreements_{datetime.now().strftime('%Y-%m-%d')}.jsonl").open("a") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
 def recent_feedback(days: int = 7) -> list[dict[str, Any]]:
     """Read recent feedback entries for review."""
     d = _feedback_dir()
