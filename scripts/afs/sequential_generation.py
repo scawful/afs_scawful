@@ -13,14 +13,14 @@ from pathlib import Path
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
-from afs.generators.curriculum_generator import (
+from afs_scawful.generators.curriculum_generator import (
     CurriculumGenerator,
     ExpertDomain,
     ScaleConfig,
     ProviderConfig,
     GenerationProgress,
 )
-from afs.generators.base import write_jsonl
+from afs_scawful.generators.base import write_jsonl
 
 logging.basicConfig(
     level=logging.INFO,

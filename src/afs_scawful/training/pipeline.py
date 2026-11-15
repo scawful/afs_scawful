@@ -294,7 +294,7 @@ class DataPipeline:
 
     def _load_samples(self) -> list:
         """Load samples from input files."""
-        from afs.generators.base import TrainingSample
+        from afs_scawful.generators.base import TrainingSample
 
         samples = []
         for path in self.config.input_paths:
@@ -347,7 +347,7 @@ class DataPipeline:
 
     def _expand_tokenizer(self, samples: list) -> None:
         """Expand tokenizer vocabulary from samples."""
-        from afs.tokenizer import ASMTokenizer
+        from afs_scawful.tokenizer import ASMTokenizer
 
         # Load or create tokenizer
         if self.config.tokenizer_path and self.config.tokenizer_path.exists():
@@ -418,7 +418,7 @@ class DataPipeline:
 
     def _augment_samples(self, samples: list) -> list:
         """Apply augmentation to samples."""
-        from afs.generators.asm_augment import (
+        from afs_scawful.generators.asm_augment import (
             AsmAugmentConfig,
             AsmAugmentGenerator,
             Phase2AugmentConfig,

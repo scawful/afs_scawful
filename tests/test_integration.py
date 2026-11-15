@@ -35,7 +35,7 @@ from afs.cost import (
     GPUPriceTracker,
     TrainingMetrics,
 )
-from afs.generators.base import TrainingSample
+from afs_scawful.generators.base import TrainingSample
 from afs.notifications import (
     EventType,
     NotificationLevel,
@@ -44,7 +44,7 @@ from afs.notifications import (
 from afs.quality import QualityMetrics
 from afs.registry import EvaluationScores, ModelRegistry
 from afs.registry.models import VersionStatus
-from afs.training.pipeline import DataPipeline, PipelineConfig
+from afs_scawful.training.pipeline import DataPipeline, PipelineConfig
 
 # ============================================================================
 # FIXTURES

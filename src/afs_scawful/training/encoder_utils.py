@@ -67,7 +67,7 @@ class EncoderDataProcessor:
     def tokenizer(self) -> Any:
         """Lazy load tokenizer."""
         if self._tokenizer is None:
-            from afs.tokenizer import ASMTokenizer
+            from afs_scawful.tokenizer import ASMTokenizer
 
             if self.config.tokenizer_path:
                 self._tokenizer = ASMTokenizer.load(self.config.tokenizer_path)

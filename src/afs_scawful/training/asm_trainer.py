@@ -11,8 +11,8 @@ These encoder models can be used by AFS agents for:
 
 Example:
     ```python
-    from afs.training import ASMTrainer, ASMTrainerConfig
-    from afs.tokenizer import ASMTokenizer
+    from afs_scawful.training import ASMTrainer, ASMTrainerConfig
+    from afs_scawful.tokenizer import ASMTokenizer
 
     # Load tokenizer
     tokenizer = ASMTokenizer.load("models/asm-tokenizer")
@@ -425,7 +425,7 @@ class ASMTrainer:
         """Load trainer from path."""
         from transformers import BertForMaskedLM
 
-        from afs.tokenizer import ASMTokenizer
+        from afs_scawful.tokenizer import ASMTokenizer
 
         path = Path(path)
 
@@ -465,7 +465,7 @@ def train_asm_encoder(
     Returns:
         Training metrics.
     """
-    from afs.tokenizer import ASMTokenizer
+    from afs_scawful.tokenizer import ASMTokenizer
 
     # Load tokenizer
     tokenizer = ASMTokenizer.load(tokenizer_path)

@@ -93,7 +93,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def cmd_health(args: argparse.Namespace) -> int:
     """Check backend health."""
-    from afs.gateway.backends import BackendManager
+    from afs_scawful.gateway.backends import BackendManager
 
     async def check():
         async with BackendManager() as manager:
@@ -119,7 +119,7 @@ def cmd_health(args: argparse.Namespace) -> int:
 
 def cmd_backends(args: argparse.Namespace) -> int:
     """List/manage backends."""
-    from afs.gateway.backends import BackendManager
+    from afs_scawful.gateway.backends import BackendManager
 
     async def manage():
         async with BackendManager() as manager:
@@ -144,7 +144,7 @@ def cmd_backends(args: argparse.Namespace) -> int:
 
 def cmd_chat(args: argparse.Namespace) -> int:
     """Quick chat test."""
-    from afs.gateway.backends import BackendManager
+    from afs_scawful.gateway.backends import BackendManager
     from afs_scawful.gateway_server import PERSONAS
 
     message = args.message

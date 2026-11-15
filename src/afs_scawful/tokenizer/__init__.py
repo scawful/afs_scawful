@@ -10,7 +10,7 @@ Used by AFS agents for:
 - Integration with the afs.knowledge and afs.training modules
 
 Usage:
-    from afs.tokenizer import ASMTokenizer
+    from afs_scawful.tokenizer import ASMTokenizer
 
     tokenizer = ASMTokenizer()
     encoded = tokenizer.encode("LDA $7F00,X")
