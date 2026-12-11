@@ -128,3 +128,41 @@ def test_phone_cannot_call_vision():
     req.headers = fields
     chat.Handler.do_POST(req)
     assert answers == [403]
+
+
+def test_tool_continuation_and_mismatched_result():
+    tools = [{
+        "type": "function",
+        "function": {"name": "calculate", "description": "Multiply", "parameters": {}},
+    }]
+    user = {"role": "user", "content": "Multiply"}
+    assistant = {"role": "assistant", "tool_calls": [{
+        "id": "call_1", "type": "function",
+        "function": {"name": "calculate", "arguments": "{}"},
+    }]}
+    result = {"role": "tool", "tool_call_id": "call_1", "content": "156"}
+    data = {"model": "gemma12", "messages": [user, assistant, result], "tools": tools}
+    assert chat.validate_tools(data) == ("gemma12", data["messages"], tools)
+    with pytest.raises(ValueError):
+        chat.validate_tools(dict(data, messages=[user, assistant]))
+    with pytest.raises(ValueError):
+        chat.validate_tools(dict(data, messages=[user, assistant, dict(result, tool_call_id="wrong")]))
+
+
+@pytest.mark.parametrize("server_ip,origin", [("100.64.0.2", None), ("127.0.0.1", "http://127.0.0.1:18766")])
+def test_tools_reject_phone_and_browser(server_ip, origin):
+    from email.message import Message
+
+    answers = []
+    headers = Message()
+    headers["X-AFS-Chat"] = "1"
+    headers["X-Relay-Tools"] = "1"
+    headers["Content-Type"] = "application/json"
+    if origin:
+        headers["Origin"] = origin
+    req = SimpleNamespace(
+        headers=headers, server=SimpleNamespace(server_address=(server_ip, 18766)),
+        allowed=lambda: True, path="/tool-chat", reply=lambda status, _: answers.append(status),
+    )
+    chat.Handler.do_POST(req)
+    assert answers == [403]

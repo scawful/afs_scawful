@@ -90,3 +90,7 @@ Sending a message runs the chosen model. Opening the page and choosing a profile
 Relay uses the same private gateway through the Mac SSH tunnel. Install Pillow in the gateway interpreter to decode and validate JPEGs. The health response lists vision support when both the profile and the installed LM Studio model support it. Relay offers Gemma 4 12B, Devstral Small 2 and Muse Glimmer 30B where available.
 
 The loopback-only `POST /vision` handler requires `X-AFS-Chat: 1`, `X-Relay-Vision: 1`, JSON and no Origin header. The fields are `model`, `question` and a base64 `jpeg`. The request is limited to 3 MB, the question to 4,000 characters and the decoded JPEG to 1,536 pixels on the longest edge. Relay redraws the selected area at up to 1,280 pixels. The phone and browser page use text chat only. The gateway shares the existing lock and model expiry across both endpoints. Keep the tunnel private. The extra headers alone do not authenticate a local process.
+
+### Relay tool messages
+
+Relay reads native function support from the LM Studio catalog through the profile health response. Its loopback-only **POST /tool-chat** endpoint forwards function definitions and paired results to LM Studio. It requires the existing **X-AFS-Chat** header plus **X-Relay-Tools: 1**, and accepts requests without a browser Origin. MM streams no tool execution or file access to Relay. Relay executes the built-in read-only functions on the Mac and sends the selected model their results. The phone page uses the text-only **POST /chat** endpoint.
