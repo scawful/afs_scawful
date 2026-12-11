@@ -1,0 +1,10 @@
+{
+  "source": [
+    "src/afs_scawful"
+  ],
+  "references": [
+    "docs/MODEL_NAMING.md",
+    "docs/CHAT_HARNESS.md",
+    "docs/AGENT_TOOL_POLICY.md"
+  ]
+}
