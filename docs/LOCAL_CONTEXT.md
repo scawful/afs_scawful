@@ -25,6 +25,8 @@ Each repo has a small `docs/local-context.json` selection. AFS reads current wor
 
 ## Storage routine
 
-Run the read-only report before training, converting a model or staging a large download. Use `--include-scratch` for the slower Oracle scan, or `--json` to compare snapshots. A partial file may still be in use. The report skips symlinks, counts hard links once and cannot measure shared APFS clone extents. Check actual free space after cleanup.
+Run `python3 scripts/storage_review.py --apfs` before training, converting a model or staging a large download. The report shows the gap to 150 GiB free. Use `--target-gib 200` for a bigger reserve, `--include-scratch` for the slower Oracle scan, or `--json` to compare snapshots. The target is informational. This command never moves or deletes files.
+
+The first column counts allocated blocks, skipping symlinks and counting hard links once. On macOS, the private column measures blocks that APFS attributes exclusively to each file. Identical clones may both have zero private bytes. Compressed files and unavailable measurements go in the unknown column. Snapshots, other references and concurrent writes can affect how much space actually comes back. Check free space again after cleanup. A partial file may still be in use.
 
 Keep active weights on fast storage. For archived runs, record their paths, revision, config, license and SHA-256. Keep complete copies on separate volumes. Validate the drive identity, hash the readback and restore a sample before releasing a local copy. Check active registrations, symlinks, process use, pending reviews and owner holds. Never infer disposal permission from the report. Keep authentication data, personal histories and live databases out of routine transfers.
