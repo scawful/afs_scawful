@@ -329,9 +329,11 @@ function waiting(){
   $('waiting').textContent=profiles[busy.model].name+' · '+(s<6?'Working on MM':busy.model==='coder'?'Large model · allow up to 4 min':'Loading or generating')+' · '+s+'s';
  }
 }
+function updateHint(){
+ $('hint').textContent=!online?'MM is offline. Open the model picker to reconnect.':current.hint||(busy&&busy!==current?'MM is answering in another chat.':'');
+}
 function render(){
- sidebar();modelBar();$('intro').hidden=current.messages.length>0;
- $('hint').textContent=current.hint||(!online?'Open the model picker to reconnect.':(busy&&busy!==current?'MM is answering in another chat.':''));
+ sidebar();modelBar();$('intro').hidden=current.messages.length>0;updateHint();
  $('messages').replaceChildren();
  for(const m of current.messages){
   const a=el('article',m.role);
@@ -350,17 +352,29 @@ function suggestions(){
  ['glimmer','Polish a draft','Muse Glimmer 30B','Edit this draft for clarity while keeping my voice.\n\n']]){
   const b=el('button');b.style.setProperty('--t',tint(key));b.innerHTML=svg(lanes[key][0]);const label=el('span');
   label.append(el('strong','',title),el('small','',desc));b.append(label);b.insertAdjacentHTML('beforeend',svg('arrow'));
-  b.disabled=!profiles[key]?.available;b.title=desc;
+  b.disabled=!online||!profiles[key]?.available;b.title=desc;
   b.onclick=()=>{chooseModel(key);if(!msg.value.trim())msg.value=template;msg.focus();size()};panel.append(b)
  }
 }
-async function connect(){
- try{const r=await fetch('/health',{cache:'no-store'});if(!r.ok)throw Error();profiles=await r.json();online=true}
- catch{online=false}
+let probe=0;
+function connection(available){
+ online=available;
  document.body.classList.toggle('online',online);
  $('status').textContent=online?'MM online':'Offline';$('topStatus').textContent=online?'MM online':'Reconnect';
- suggestions();render()
+ suggestions();modelBar();updateHint()
 }
+async function connect(){
+ const id=++probe;
+ try{
+  const r=await fetch('/health',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+  if(!r.ok)throw Error();
+  const data=await r.json();if(id!==probe)return;
+  profiles=data;connection(true)
+ }catch{if(id===probe)connection(false)}
+}
+window.addEventListener('offline',()=>{++probe;connection(false)});
+window.addEventListener('online',connect);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!busy)connect()});
 $('code').onclick=()=>{const a=msg.selectionStart,b=msg.selectionEnd,body=msg.value.slice(a,b),start=(a?'\n':'')+fence+'\n';
  if(msg.value.length+start.length+5>16000)return;
  msg.setRangeText(start+body+'\n'+fence+'\n',a,b,'end');msg.focus();msg.setSelectionRange(a+start.length,a+start.length+body.length);size()};
@@ -383,6 +397,7 @@ $('send').onclick=async()=>{
   if(shortened)c.hint='Only recent messages fit the context window.';
  }catch(e){
   c.messages.pop();c.hint=e.message;
+  if(e instanceof TypeError){c.hint='Reply interrupted. Your draft is back.';connection(false);connect()}
   c.draft=text+((c===current?msg.value:c.draft)?'\n'+(c===current?msg.value:c.draft):'');
   if(c===current)msg.value=c.draft;
  }finally{
@@ -395,4 +410,3 @@ newChat();connect();
 </script>
 </body>
 </html>
-
