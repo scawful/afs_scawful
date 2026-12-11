@@ -19,7 +19,10 @@ LOCK = threading.Lock()
 PORT = 18766
 MAX_BODY = 98304
 MAX_VISION = 3_000_000
-TOOL_NAMES = {"get_current_time", "calculate", "search_project", "read_project_file"}
+TOOL_NAMES = {
+    "get_current_time", "calculate", "search_project", "read_project_file",
+    "afs_search", "afs_context_status", "afs_list_tasks", "git_status", "git_history",
+}
 VISION = {"gemma12", "devstral", "glimmer"}
 
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
