@@ -13,6 +13,21 @@ python3 scripts/storage_review.py
 
 The first three commands print a short packet. The check prints only the expected files and their ranks for the configured project questions. The original Oracle and Yaze examples use narrower scopes. These are regression examples used in tuning. They do not establish general retrieval accuracy or a reduction in development time. To check another workspace, pass `--workspace` with its src directory.
 
+## Ask a local model on ORACLE
+
+Start with the question as asked. Narrow the source only after recording a miss.
+
+```sh
+python3 scripts/local_context.py --ask-local gemma3:4b relay 'Which API lists local Ollama models?'
+python3 scripts/local_context.py --ask-local gemma3:4b --source Scripts/Agents/gameplay_cartridge.py oracle-of-secrets 'What error is raised if the pinned SHA is not a recorded verified playable cartridge?'
+```
+
+`--ask-local` takes an explicit installed Ollama tag. It uses file retrieval by default and sends a single project packet of up to 4,000 characters and your question to `127.0.0.1:11434`. It checks the local GGUF catalog digest before and after generation, ignores proxies, refuses redirects and has no other provider or download path. An installed model may load on this Mac. Keep private inputs on their authorized hosts. Model output is data and has no tools. The command never executes it.
+
+Exit 0 with `status=cited` means every supplied quote maps to one packet line and matches the cited file on disk by SHA-256. The JSON includes the checkout, current Git HEAD, model digest and time spent after retrieval. Working files can differ from HEAD. **Read the cited lines and the caller before relying on the answer.** A real quote can support only part of a claim or refer to a different branch. `requires_review` stays true. The command withholds the answer and exits nonzero on missing evidence, ambiguous or invented quotes, changed source, a partial response or an unavailable model. An empty search skips inference.
+
+For a read-only worker without networking, use `--files-only --plan lookup` for references or omit `--plan lookup` for excerpts. A current AFS runtime can search in memory when cache writes are denied. A host coordinator with loopback access can run the same question and return the citation for independent review. Keep the roles and the first unsuccessful attempt in the handoff.
+
 ## Ownership
 
 | Component | Owns | Kept separate |

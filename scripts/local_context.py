@@ -110,6 +110,7 @@ def command(
     example: bool = False,
     checkout: Path | None = None,
     sources: list[str] | None = None,
+    for_answer: bool = False,
 ) -> list[str]:
     primary = workspace / PROJECT_PATHS.get(project, f"lab/{project}")
     folder = primary
@@ -128,8 +129,9 @@ def command(
     if not sources and not example and folder.resolve() == primary.resolve():
         args.append("--incremental")
     selection = sources or []
-    if example and CASES[project][2]:
-        selection = [CASES[project][2]]
+    example_source = CASES[project][2] if example else None
+    if example_source:
+        selection = [example_source]
     elif (
         not selection
         and project in DEFAULT_SOURCES
@@ -145,6 +147,8 @@ def command(
         args.append("--local-qwen")
     elif auto:
         args.append("--auto")
+    if for_answer:
+        args += ["--chars", "4000"]
     return args + ["--json", "--", task]
 
 
@@ -196,12 +200,18 @@ def main() -> int:
         type=Path,
         help="Use this linked worktree for the selected repository.",
     )
-    parser.add_argument(
+    output_mode = parser.add_mutually_exclusive_group()
+    output_mode.add_argument(
+        "--ask-local",
+        metavar="MODEL",
+        help="Ask an installed loopback Ollama model and check its citations. Defaults to file retrieval.",
+    )
+    output_mode.add_argument(
         "--plan",
         choices=["lookup", "large-review", "public-ci"],
         help="Print a local routing decision with references only. Never dispatch.",
     )
-    parser.add_argument(
+    output_mode.add_argument(
         "--check",
         action="store_true",
         help="Test the local project examples. Show ranks only.",
@@ -209,6 +219,17 @@ def main() -> int:
     parser.add_argument("project", nargs="?", choices=CASES)
     parser.add_argument("task", nargs="?")
     args = parser.parse_args()
+    if args.ask_local is not None:
+        if not args.ask_local.strip():
+            parser.error("--ask-local requires an installed model tag")
+        # Relay imports the lookup policy in isolation without this optional worker.
+        from importlib import import_module
+
+        local_answer = (
+            import_module(".local_answer", __package__)
+            if __package__
+            else import_module("local_answer")
+        )
     if args.check and (
         args.project or args.task or args.checkout or args.source or args.plan
     ):
@@ -224,10 +245,11 @@ def main() -> int:
                 name,
                 args.task or sample,
                 qwen=args.local_qwen,
-                auto=args.auto or (not args.files_only and not args.check),
+                auto=args.auto or not (args.files_only or args.check or args.ask_local),
                 example=args.check,
                 checkout=args.checkout,
                 sources=args.source,
+                for_answer=bool(args.ask_local),
             )
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             parser.error(str(exc))
@@ -252,6 +274,11 @@ def main() -> int:
             failed |= rank is None
         elif args.plan:
             print(json.dumps(plan(data, args.plan), indent=2))
+        elif args.ask_local:
+            root = Path(cmd[cmd.index("--path") + 1]).resolve()
+            result = local_answer.ask(root, data, args.task, args.ask_local)
+            print(json.dumps({"project": name, **result}, indent=2, ensure_ascii=False))
+            failed = result["status"] != "cited"
         else:
             print(data["packet"])
     return int(failed)
