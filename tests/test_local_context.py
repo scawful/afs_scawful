@@ -10,6 +10,46 @@ def test_task_is_data_and_stays_in_one_project(tmp_path):
 
 
 def test_hobby_scope(tmp_path):
-    args = command(tmp_path, "yaze", "room", qwen=True)
+    args = command(tmp_path, "yaze", "room", qwen=True, example=True)
     assert args[args.index("--source") + 1] == "src/app/editor/dungeon"
     assert "--local-qwen" in args
+
+
+def test_regular_requests_escape_example_scope(tmp_path):
+    args = command(tmp_path, "yaze", "UI screenshot", auto=True)
+    assert "--auto" in args and "scripts/agents" in args
+    assert "src/app/editor/dungeon" not in args
+    args = command(tmp_path, "oracle-of-secrets", "CI", sources=["Scripts/Build"])
+    assert (
+        args.count("--source") == 1 and "Scripts/Build" in args and "Items" not in args
+    )
+
+
+def test_plan_never_includes_source_or_dispatches():
+    from scripts.local_context import plan
+
+    data = {
+        "mode": "files",
+        "routing": {"reason": "strong-file-match"},
+        "entries": [
+            {"path": "code.py", "start": 3, "end": 5, "excerpt": "personal text"}
+        ],
+    }
+    for kind, worker in (
+        ("lookup", "mac"),
+        ("large-review", "mm"),
+        ("public-ci", "cloud-codex"),
+    ):
+        result = plan(data, kind)
+        assert result["next_worker"] == worker and result["dispatched"] is False
+        assert "personal text" not in str(result)
+    assert plan({**data, "entries": []}, "public-ci")["next_worker"] == "mac"
+
+
+def test_cross_project_checkout_declined(monkeypatch, tmp_path):
+    import pytest
+    from scripts import local_context
+
+    monkeypatch.setattr(local_context, "git_common", lambda folder: folder)
+    with pytest.raises(ValueError):
+        command(tmp_path, "yaze", "UI", checkout=tmp_path / "different")

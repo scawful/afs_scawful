@@ -38,11 +38,56 @@ CASES = {
 }
 
 
+HOBBY = {
+    "oracle-of-secrets": [
+        "Scripts/Agents",
+        "Scripts/Build",
+        "Scripts/QA",
+        "Items",
+        "Core",
+        "Dungeons",
+        "Overworld",
+        "Sprites",
+        "Masks",
+    ],
+    "yaze": ["src/app/editor", "src/cli/handlers", "scripts/agents"],
+}
+
+
+def git_common(folder: Path) -> Path:
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(folder),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    return Path(result.stdout.strip()).resolve(strict=True)
+
+
 def command(
-    workspace: Path, project: str, task: str, *, qwen: bool = False
+    workspace: Path,
+    project: str,
+    task: str,
+    *,
+    qwen: bool = False,
+    auto: bool = False,
+    example: bool = False,
+    checkout: Path | None = None,
+    sources: list[str] | None = None,
 ) -> list[str]:
-    _, _, source = CASES[project]
-    folder = workspace / ("hobby" if source else "lab") / project
+    folder = workspace / ("hobby" if project in HOBBY else "lab") / project
+    if checkout is not None:
+        if git_common(folder) != git_common(checkout):
+            raise ValueError("Checkout does not belong to the selected project")
+        folder = checkout.resolve(strict=True)
     args = [
         str(workspace / "runtime/afs/scripts/afs"),
         "context",
@@ -50,17 +95,80 @@ def command(
         "--path",
         str(folder),
     ]
-    if source:
+    selection = sources or []
+    if example and CASES[project][2]:
+        selection = [CASES[project][2]]
+    elif (
+        not selection
+        and project in HOBBY
+        and not any(
+            (folder / d / "local-context.json").is_file() for d in ("docs", "Docs")
+        )
+    ):
+        # Shared checkout may predate its profile. Never narrow real questions to the test case.
+        selection = HOBBY[project]
+    for source in selection:
         args += ["--source", source]
     if qwen:
         args.append("--local-qwen")
+    elif auto:
+        args.append("--auto")
     return args + ["--json", "--", task]
+
+
+def plan(data: dict, work: str) -> dict:
+    """Describe a possible next worker. Never forward the question or file contents."""
+    worker, gate = "mac", "none"
+    if not data["entries"]:
+        gate = "narrow or change the local source selection"
+    elif work == "large-review":
+        worker, gate = (
+            "mm",
+            "explicit approval per GPU job and verified model availability",
+        )
+    elif work == "public-ci":
+        worker, gate = (
+            "cloud-codex",
+            "review public repository scope and authorize this dispatch",
+        )
+    return {
+        "retrieval": data["mode"],
+        "reason": data["routing"]["reason"],
+        "next_worker": worker,
+        "requires": gate,
+        "dispatched": False,
+        "evidence": [
+            {k: e[k] for k in ("path", "start", "end")} for e in data["entries"]
+        ],
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path.home() / "src")
-    parser.add_argument("--local-qwen", action="store_true")
+    route = parser.add_mutually_exclusive_group()
+    route.add_argument("--local-qwen", action="store_true")
+    route.add_argument("--files-only", action="store_true")
+    route.add_argument(
+        "--auto",
+        action="store_true",
+        help="Default for normal requests. Rerank weak matches locally.",
+    )
+    parser.add_argument(
+        "--source",
+        action="append",
+        help="Override the profile with tracked source paths.",
+    )
+    parser.add_argument(
+        "--checkout",
+        type=Path,
+        help="Use this linked worktree for the selected repository.",
+    )
+    parser.add_argument(
+        "--plan",
+        choices=["lookup", "large-review", "public-ci"],
+        help="Print a local routing decision with references only. Never dispatch.",
+    )
     parser.add_argument(
         "--check",
         action="store_true",
@@ -69,14 +177,28 @@ def main() -> int:
     parser.add_argument("project", nargs="?", choices=CASES)
     parser.add_argument("task", nargs="?")
     args = parser.parse_args()
-    if args.check and (args.project or args.task):
+    if args.check and (
+        args.project or args.task or args.checkout or args.source or args.plan
+    ):
         parser.error("--check takes no project or task")
     if not args.check and not (args.project and args.task):
         parser.error("Choose one project and a task, or use --check")
     failed = False
     for name in CASES if args.check else [args.project]:
         sample, expected, _ = CASES[name]
-        cmd = command(args.workspace, name, args.task or sample, qwen=args.local_qwen)
+        try:
+            cmd = command(
+                args.workspace,
+                name,
+                args.task or sample,
+                qwen=args.local_qwen,
+                auto=args.auto or (not args.files_only and not args.check),
+                example=args.check,
+                checkout=args.checkout,
+                sources=args.source,
+            )
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            parser.error(str(exc))
         output = subprocess.run(
             cmd, check=False, stdout=subprocess.PIPE, text=True, timeout=180
         )
@@ -96,6 +218,8 @@ def main() -> int:
             )
             print(f"{name:20} {expected:38} rank {rank or 'miss'}")
             failed |= rank is None
+        elif args.plan:
+            print(json.dumps(plan(data, args.plan), indent=2))
         else:
             print(data["packet"])
     return int(failed)
