@@ -9,6 +9,22 @@ import subprocess
 from pathlib import Path
 
 CASES = {
+    "relay": (
+        "How does MacModels discover the Ollama catalog?",
+        "MacModels.swift",
+        None,
+    ),
+    "barista": (
+        "Where is the Studio Start music menu action?",
+        "modules/integrations/music.lua",
+        None,
+    ),
+    "yams": ("Where is the default MIDI export directory?", "midi_export.cc", None),
+    "emacs": (
+        "Where does scawful prepare an AFS session for a client?",
+        "scawful-domain-halext.el",
+        None,
+    ),
     "afs": (
         "How do agents get notified of directed doorbell messages?",
         "message_doorbell.py",
@@ -38,7 +54,19 @@ CASES = {
 }
 
 
-HOBBY = {
+# Most projects live at lab/<name>. These use another workspace path.
+PROJECT_PATHS = {
+    "emacs": "config",
+    "oracle-of-secrets": "hobby/oracle-of-secrets",
+    "yams": "hobby/yams",
+    "yaze": "hobby/yaze",
+}
+
+DEFAULT_SOURCES = {
+    "barista": ["modules", "components", "scripts/barista-verify.sh"],
+    "emacs": ["emacs/modules"],
+    "relay": ["Sources/Relay", "Scripts"],
+    "yams": ["src/yams"],
     "oracle-of-secrets": [
         "Scripts/Agents",
         "Scripts/Build",
@@ -83,7 +111,8 @@ def command(
     checkout: Path | None = None,
     sources: list[str] | None = None,
 ) -> list[str]:
-    folder = workspace / ("hobby" if project in HOBBY else "lab") / project
+    primary = workspace / PROJECT_PATHS.get(project, f"lab/{project}")
+    folder = primary
     if checkout is not None:
         if git_common(folder) != git_common(checkout):
             raise ValueError("Checkout does not belong to the selected project")
@@ -95,27 +124,21 @@ def command(
         "--path",
         str(folder),
     ]
-    # Persist only the six primary checkout profiles. Worktrees and ad hoc
-    # scopes otherwise leave a trail of obsolete indexes.
-    if (
-        not sources
-        and not example
-        and folder.resolve()
-        == (workspace / ("hobby" if project in HOBBY else "lab") / project).resolve()
-    ):
+    # Worktrees and ad hoc scopes should not leave obsolete indexes.
+    if not sources and not example and folder.resolve() == primary.resolve():
         args.append("--incremental")
     selection = sources or []
     if example and CASES[project][2]:
         selection = [CASES[project][2]]
     elif (
         not selection
-        and project in HOBBY
+        and project in DEFAULT_SOURCES
         and not any(
             (folder / d / "local-context.json").is_file() for d in ("docs", "Docs")
         )
     ):
         # Shared checkout may predate its profile. Never narrow real questions to the test case.
-        selection = HOBBY[project]
+        selection = DEFAULT_SOURCES[project]
     for source in selection:
         args += ["--source", source]
     if qwen:
@@ -181,7 +204,7 @@ def main() -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Test the six local examples. Show ranks only.",
+        help="Test the local project examples. Show ranks only.",
     )
     parser.add_argument("project", nargs="?", choices=CASES)
     parser.add_argument("task", nargs="?")

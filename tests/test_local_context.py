@@ -59,3 +59,22 @@ def test_only_canonical_project_profiles_are_cached(tmp_path):
     assert "--incremental" in command(tmp_path, "yaze", "test")
     assert "--incremental" not in command(tmp_path, "afs", "test", sources=["src"])
     assert "--incremental" not in command(tmp_path, "afs", "test", example=True)
+
+
+def test_workspace_project_scopes(tmp_path):
+    for project, folder, source in [
+        ("relay", "lab/relay", "Sources/Relay"),
+        ("barista", "lab/barista", "modules"),
+        ("yams", "hobby/yams", "src/yams"),
+        ("emacs", "config", "emacs/modules"),
+    ]:
+        args = command(tmp_path, project, "lookup")
+        assert args[args.index("--path") + 1] == str(tmp_path / folder)
+        assert source in args and "--incremental" in args
+
+
+def test_project_profile_overrides_defaults(tmp_path):
+    docs = tmp_path / "lab/relay/Docs"
+    docs.mkdir(parents=True)
+    (docs / "local-context.json").write_text('{"source":["Sources/Relay"]}')
+    assert "--source" not in command(tmp_path, "relay", "lookup")

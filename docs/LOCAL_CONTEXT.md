@@ -6,11 +6,12 @@ Use the existing AFS runtime to answer a specific implementation question. The f
 python3 scripts/local_context.py scawfulbot 'How are Markdown tasks extracted?'
 python3 scripts/local_context.py halext-org 'Where can an owner revoke a task share?'
 python3 scripts/local_context.py --local-qwen afs-scawful 'How is the model registry synchronized?'
+python3 scripts/local_context.py --files-only --plan lookup relay 'How does MacModels discover the Ollama catalog?'
 python3 scripts/local_context.py --check
 python3 scripts/storage_review.py
 ```
 
-The first three commands print a short packet. The check prints only the expected files and their ranks for six local questions. It includes two narrowly scoped hobby examples. These are regression examples used in tuning. They do not establish general retrieval accuracy or a reduction in development time. To check another workspace, pass `--workspace` with its src directory.
+The first three commands print a short packet. The check prints only the expected files and their ranks for the configured project questions. The original Oracle and Yaze examples use narrower scopes. These are regression examples used in tuning. They do not establish general retrieval accuracy or a reduction in development time. To check another workspace, pass `--workspace` with its src directory.
 
 ## Ownership
 
@@ -21,7 +22,7 @@ The first three commands print a short packet. The check prints only the expecte
 | scawfulbot | Model release metadata, integrity checks and app code | Private training examples and weights |
 | halext-org | Shared task permissions and service routes | Live databases and operations |
 
-Each repo has a small `docs/local-context.json` selection. AFS reads current working copies of tracked files. A document can provide prior decisions when relevant. A packet never imports personal conversations or makes a hosted request on its own. Keep the output on your machines. Review specific excerpts and authorize their destination separately if a hosted agent needs them. For a source-only search use `afs context packet --source src/afs_scawful 'question'`.
+A repository can supply `docs/local-context.json` or `Docs/local-context.json`. Relay defaults to its Swift sources and scripts, Barista to modules, components and its verifier, YAMS to workstation sources, and Emacs to the modules in the config repository. AFS reads current working copies of tracked files. A document can provide prior decisions when relevant. A packet never imports personal conversations or makes a hosted request on its own. Keep the output on your machines. Review specific excerpts and authorize their destination separately if a hosted agent needs them. For a source-only search use `afs context packet --source src/afs_scawful 'question'`.
 
 ## Storage routine
 
@@ -33,7 +34,7 @@ Keep active weights on fast storage. For archived runs, record their paths, revi
 
 ## Local routing and worktrees
 
-For ordinary questions the wrapper searches tracked files first. If the best result covers fewer than two thirds of the query terms and there are multiple candidates, it tries offline CPU Qwen embedding and reranking. If the models are unavailable, automatic mode retains file results. Use `--files-only` for predictable latency or `--local-qwen` to require the models. The six regression cases keep their original scopes and use file search by default.
+For ordinary questions the wrapper searches tracked files first. If the best result covers fewer than two thirds of the query terms and there are multiple candidates, it tries offline CPU Qwen embedding and reranking. If the models are unavailable, automatic mode retains file results. Use `--files-only` for predictable latency or `--local-qwen` to require the models. Regression cases use file search by default.
 
 From a project root, use `--checkout "$PWD"` to read a linked worktree of the selected repository. A repeated `--source` overrides the profile. Oracle uses `Docs/local-context.json` and Yaze uses `docs/local-context.json`. Older checkouts without a profile use the wrapper's project defaults.
 
@@ -62,7 +63,7 @@ Use snapshots only for approved stable inputs. Choose a fresh path outside the s
 
 ## Incremental indexing and maintenance
 
-The local wrapper passes `--incremental` for the six primary project profiles. It reads tracked, permitted source bytes again for each question, including working-copy edits. It chunks and reindexes only changed files, removes deleted and newly excluded sources, then reruns local search. Private SQLite files under `~/.local/state/afs/packets` contain source excerpts. Keep them off shared storage and out of commits. Ad hoc scopes, linked worktrees and the six regression examples use disposable indexes. For a disposable lookup anywhere use `afs context packet` without `--incremental`.
+The local wrapper passes `--incremental` for the primary project profiles. It reads tracked, permitted source bytes again for each question, including working-copy edits. It chunks and reindexes only changed files, removes deleted and newly excluded sources, then reruns local search. Private SQLite files under `~/.local/state/afs/packets` contain source excerpts. Keep them off shared storage and out of commits. Ad hoc scopes, linked worktrees and regression examples use disposable indexes. For a disposable lookup anywhere use `afs context packet` without `--incremental`.
 
 ```sh
 py="$HOME/src/runtime/afs/.venv/bin/python"
