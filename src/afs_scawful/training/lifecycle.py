@@ -13,10 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..context_layout import LAYOUT_VERSION, detect_layout_version
-from ..models import MountType
-from ..path_safety import assert_no_linklike_components, lexical_absolute
-from ..toml_compat import tomllib
+from afs.context_layout import LAYOUT_VERSION, detect_layout_version
+from afs.models import MountType
+from afs.path_safety import assert_no_linklike_components, lexical_absolute
+from afs.toml_compat import tomllib
 
 
 def _v2_training_context(path: Path) -> Path | None:

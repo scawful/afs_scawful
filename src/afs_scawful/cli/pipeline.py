@@ -107,7 +107,7 @@ def scoring_analyze_command(args: argparse.Namespace) -> int:
 
 def pipeline_run_command(args: argparse.Namespace) -> int:
     """Run the full data pipeline."""
-    from ..training.pipeline import DataPipeline, PipelineConfig
+    from afs_scawful.training.pipeline import DataPipeline, PipelineConfig
 
     # Parse input paths
     input_paths = [Path(p) for p in args.input]
@@ -422,6 +422,79 @@ def register_parsers(subparsers: argparse._SubParsersAction) -> None:
     pipeline_parser = subparsers.add_parser(
         "pipeline", help="Full data processing pipeline."
     )
+    register_pipeline_commands(pipeline_parser)
+
+    # =========================================================================
+    # Evaluation
+    # =========================================================================
+    eval_parser = subparsers.add_parser(
+        "evaluation", help="Evaluation harness and human evaluation."
+    )
+    eval_sub = eval_parser.add_subparsers(dest="evaluation_command")
+
+    # evaluation run
+    eval_run = eval_sub.add_parser("run", help="Run evaluation on training samples.")
+    eval_run.add_argument("--input", required=True, help="Input JSONL file.")
+    eval_run.add_argument("--output", help="Output JSON file for results.")
+    eval_run.add_argument("--electra", help="Path to ELECTRA model.")
+    eval_run.set_defaults(func=evaluation_run_command)
+
+    # evaluation compare
+    eval_compare = eval_sub.add_parser("compare", help="Compare two datasets.")
+    eval_compare.add_argument(
+        "--baseline", required=True, help="Baseline JSONL file."
+    )
+    eval_compare.add_argument(
+        "--candidate", required=True, help="Candidate JSONL file."
+    )
+    eval_compare.add_argument("--output", help="Output JSON file for results.")
+    eval_compare.add_argument("--electra", help="Path to ELECTRA model.")
+    eval_compare.set_defaults(func=evaluation_compare_command)
+
+    # evaluation human-create
+    eval_human_create = eval_sub.add_parser(
+        "human-create", help="Create human evaluation batch."
+    )
+    eval_human_create.add_argument(
+        "--input", required=True, help="Input JSONL file."
+    )
+    eval_human_create.add_argument(
+        "--output", required=True, help="Output batch file."
+    )
+    eval_human_create.add_argument(
+        "--n", type=int, default=50, help="Number of samples to include (default: 50)."
+    )
+    eval_human_create.add_argument(
+        "--strategy",
+        choices=["uncertainty", "random", "stratified"],
+        default="uncertainty",
+        help="Sampling strategy (default: uncertainty).",
+    )
+    eval_human_create.add_argument("--name", help="Batch name.")
+    eval_human_create.add_argument("--electra", help="Path to ELECTRA model.")
+    eval_human_create.add_argument(
+        "--csv", action="store_true", help="Also export as CSV."
+    )
+    eval_human_create.set_defaults(func=evaluation_human_create_command)
+
+    # evaluation human-import
+    eval_human_import = eval_sub.add_parser(
+        "human-import", help="Import human evaluation results."
+    )
+    eval_human_import.add_argument(
+        "--batch", required=True, help="Batch file to update."
+    )
+    eval_human_import.add_argument(
+        "--results", required=True, help="Results file (CSV or JSON)."
+    )
+    eval_human_import.add_argument(
+        "--output", help="Output file (default: update batch in place)."
+    )
+    eval_human_import.set_defaults(func=evaluation_human_import_command)
+
+
+def register_pipeline_commands(pipeline_parser: argparse.ArgumentParser) -> None:
+    """Share run and status between the combined CLI and direct execution."""
     pipeline_sub = pipeline_parser.add_subparsers(dest="pipeline_command")
 
     # pipeline run
@@ -497,70 +570,11 @@ def register_parsers(subparsers: argparse._SubParsersAction) -> None:
     )
     pipe_status.set_defaults(func=pipeline_status_command)
 
-    # =========================================================================
-    # Evaluation
-    # =========================================================================
-    eval_parser = subparsers.add_parser(
-        "evaluation", help="Evaluation harness and human evaluation."
-    )
-    eval_sub = eval_parser.add_subparsers(dest="evaluation_command")
 
-    # evaluation run
-    eval_run = eval_sub.add_parser("run", help="Run evaluation on training samples.")
-    eval_run.add_argument("--input", required=True, help="Input JSONL file.")
-    eval_run.add_argument("--output", help="Output JSON file for results.")
-    eval_run.add_argument("--electra", help="Path to ELECTRA model.")
-    eval_run.set_defaults(func=evaluation_run_command)
-
-    # evaluation compare
-    eval_compare = eval_sub.add_parser("compare", help="Compare two datasets.")
-    eval_compare.add_argument(
-        "--baseline", required=True, help="Baseline JSONL file."
-    )
-    eval_compare.add_argument(
-        "--candidate", required=True, help="Candidate JSONL file."
-    )
-    eval_compare.add_argument("--output", help="Output JSON file for results.")
-    eval_compare.add_argument("--electra", help="Path to ELECTRA model.")
-    eval_compare.set_defaults(func=evaluation_compare_command)
-
-    # evaluation human-create
-    eval_human_create = eval_sub.add_parser(
-        "human-create", help="Create human evaluation batch."
-    )
-    eval_human_create.add_argument(
-        "--input", required=True, help="Input JSONL file."
-    )
-    eval_human_create.add_argument(
-        "--output", required=True, help="Output batch file."
-    )
-    eval_human_create.add_argument(
-        "--n", type=int, default=50, help="Number of samples to include (default: 50)."
-    )
-    eval_human_create.add_argument(
-        "--strategy",
-        choices=["uncertainty", "random", "stratified"],
-        default="uncertainty",
-        help="Sampling strategy (default: uncertainty).",
-    )
-    eval_human_create.add_argument("--name", help="Batch name.")
-    eval_human_create.add_argument("--electra", help="Path to ELECTRA model.")
-    eval_human_create.add_argument(
-        "--csv", action="store_true", help="Also export as CSV."
-    )
-    eval_human_create.set_defaults(func=evaluation_human_create_command)
-
-    # evaluation human-import
-    eval_human_import = eval_sub.add_parser(
-        "human-import", help="Import human evaluation results."
-    )
-    eval_human_import.add_argument(
-        "--batch", required=True, help="Batch file to update."
-    )
-    eval_human_import.add_argument(
-        "--results", required=True, help="Results file (CSV or JSON)."
-    )
-    eval_human_import.add_argument(
-        "--output", help="Output file (default: update batch in place)."
-    )
-    eval_human_import.set_defaults(func=evaluation_human_import_command)
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Prepare training datasets")
+    register_pipeline_commands(parser)
+    args = parser.parse_args()
+    if not hasattr(args, "func"):
+        parser.error("choose run or status")
+    raise SystemExit(args.func(args))
