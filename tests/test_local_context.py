@@ -53,3 +53,9 @@ def test_cross_project_checkout_declined(monkeypatch, tmp_path):
     monkeypatch.setattr(local_context, "git_common", lambda folder: folder)
     with pytest.raises(ValueError):
         command(tmp_path, "yaze", "UI", checkout=tmp_path / "different")
+
+
+def test_only_canonical_project_profiles_are_cached(tmp_path):
+    assert "--incremental" in command(tmp_path, "yaze", "test")
+    assert "--incremental" not in command(tmp_path, "afs", "test", sources=["src"])
+    assert "--incremental" not in command(tmp_path, "afs", "test", example=True)

@@ -59,3 +59,28 @@ afs="$HOME/src/runtime/afs/scripts/afs"
 Omit `--mm` for a Mac-only refresh. Add `--dry-run` to preview counts. The private SQLite catalog at `~/.local/state/afs/artifacts.sqlite3` retains the latest observation per path and origin. Check timestamps, local presence, owner holds and recorded dependencies. Missing observations can be stale. The scanner reads earlier dual-drive verification receipts and MM download status without rehashing remote bytes. It never infers permission to remove an artifact. Refresh after a download or move.
 
 Use snapshots only for approved stable inputs. Choose a fresh path outside the source, exclude exact names with repeated `--exclude` and keep the successful receipt. Links and special files are rejected. Without `--require-clone`, unavailable cloning permits a full copy. Failed copies may leave an incomplete destination. Independent APFS clones share physical storage and do not protect against drive failure. Keep the native Oracle and Yaze workflows for project, cartridge and save handling.
+
+## Incremental indexing and maintenance
+
+The local wrapper passes `--incremental` for the six primary project profiles. It reads tracked, permitted source bytes again for each question, including working-copy edits. It chunks and reindexes only changed files, removes deleted and newly excluded sources, then reruns local search. Private SQLite files under `~/.local/state/afs/packets` contain source excerpts. Keep them off shared storage and out of commits. Ad hoc scopes, linked worktrees and the six regression examples use disposable indexes. For a disposable lookup anywhere use `afs context packet` without `--incremental`.
+
+```sh
+py="$HOME/src/runtime/afs/.venv/bin/python"
+maint="$HOME/src/lab/afs-scawful/scripts/local_maintenance.py"
+"$py" "$maint" --preflight 20
+"$py" "$maint"
+"$py" "$maint" --mm
+"$py" "$maint" --mm --full
+```
+
+Use the first command before a large job, replacing 20 with estimated additional GiB. It compares current free space with the existing 150 GiB reserve and shows the dates of prior checks. The second warms the profiles, refreshes the catalog and compares same-size model and archive candidates of at least 64 MiB by SHA-256. It skips symlinks and counts each inode once. The private-byte figures help distinguish APFS clones from independent disk allocations. Equal bytes can serve different owners. No report authorizes removal.
+
+The weekly Mac maintenance job runs the third command. It checks volume serials, file presence and lengths on both MM drives and rotates one full readback through the validated archive receipts each week. The last command hashes all receipt payloads on both drives. Results go to `~/.local/state/afs/maintenance/{local,mm,full}.json`. Check the errors field and observation time. A readback verifies bytes. An actual restore still requires extracting and checking the required files. A missing Mac-attached LaCie defers its separate history backup.
+
+## MM chat
+
+Open **Agents → Local → Presets → Chat with MM** on the Mac. The paired phone reaches the same page over Tailscale. The Mac uses a loopback SSH forward. The backend accepts only the Mac tunnel and the configured phone peer. Keep the LM Studio API bound to MM loopback and separate from the legacy Halext forward. No cloud fallback, external assets, plugin calls or remote shell controls are available in the page.
+
+The profile list in `config/local_inference.json` supplies the display name, task label, LM Studio model key, context length, temperature and instruction. `python scripts/local_inference.py --presets` writes additive native presets and refuses conflicting local edits. Verify the matching model keys in LM Studio before launch. The server expects its deployment root to contain `scripts/local_inference.py`, `scripts/mm_chat.html` and `config/local_inference.json`. Deployment addresses and rollback copies stay on the machines.
+
+Sending a message runs the chosen model. Opening the page and choosing a profile only read availability. The gateway serializes requests, switches its own model instances and leaves unrelated sessions alone. Its models expire after five idle minutes. Chats and drafts are in tab memory. Refreshing clears them. The selected Barista palette persists locally. LM Studio may retain its own local API history. Use the appearance button for the seven palettes, the model pill for selection, and the code button for a fenced block. Use Shift-Enter for a new line on desktop and Command-Shift-O for a new chat.

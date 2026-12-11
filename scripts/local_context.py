@@ -95,6 +95,15 @@ def command(
         "--path",
         str(folder),
     ]
+    # Persist only the six primary checkout profiles. Worktrees and ad hoc
+    # scopes otherwise leave a trail of obsolete indexes.
+    if (
+        not sources
+        and not example
+        and folder.resolve()
+        == (workspace / ("hobby" if project in HOBBY else "lab") / project).resolve()
+    ):
+        args.append("--incremental")
     selection = sources or []
     if example and CASES[project][2]:
         selection = [CASES[project][2]]
