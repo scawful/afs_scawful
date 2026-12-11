@@ -166,3 +166,59 @@ def test_tools_reject_phone_and_browser(server_ip, origin):
     )
     chat.Handler.do_POST(req)
     assert answers == [403]
+
+
+def test_wrong_model_cannot_claim_gateway_identifier(monkeypatch):
+    models = [
+        {"key": chat.PROFILES["gemma12"][2]},
+        {"key": "other", "loaded_instances": [{"id": "afs-gemma12"}]},
+    ]
+    monkeypatch.setattr(chat.subprocess, "run", lambda *a, **kw: pytest.fail("unload"))
+    assert not chat.profiles(models)["gemma12"]["loaded"]
+    with pytest.raises(RuntimeError, match="active"):
+        chat.prepare("gemma12", models)
+
+
+def test_prepare_rechecks_identity_after_loading(monkeypatch):
+    models = [{"key": chat.PROFILES["gemma12"][2]}]
+    monkeypatch.setattr(chat.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(chat, "api", lambda _: {"models": [
+        *models, {"key": "other", "loaded_instances": [{"id": "afs-gemma12"}]},
+    ]})
+    with pytest.raises(RuntimeError, match="Load did not finish"):
+        chat.prepare("gemma12", models)
+
+
+@pytest.mark.parametrize("endpoint", ["vision", "tool-chat"])
+def test_loaded_request_reads_catalog_once(monkeypatch, endpoint):
+    import io
+    from email.message import Message
+
+    calls = []
+    def backend(path, payload=None):
+        calls.append(path)
+        if path == "api/v1/models":
+            return {"models": [{
+                "key": chat.PROFILES["gemma12"][2],
+                "capabilities": {"vision": True, "trained_for_tool_use": True},
+                "loaded_instances": [{"id": "afs-gemma12"}],
+            }]}
+        assert payload["model"] == "afs-gemma12"
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(chat, "api", backend)
+    monkeypatch.setattr(chat, "validate_vision", lambda _: ("gemma12", []))
+    monkeypatch.setattr(chat, "validate_tools", lambda _: ("gemma12", [], []))
+    headers = Message()
+    headers["Content-Type"] = "application/json"
+    headers["Content-Length"] = "2"
+    headers["X-AFS-Chat"] = headers["X-Relay-Tools"] = headers["X-Relay-Vision"] = "1"
+    replies = []
+    req = SimpleNamespace(
+        headers=headers, allowed=lambda: True, path="/" + endpoint,
+        server=SimpleNamespace(server_address=("127.0.0.1", chat.PORT)),
+        rfile=io.BytesIO(b"{}"), reply=lambda status, body: replies.append(status),
+    )
+    chat.Handler.do_POST(req)
+    assert replies == [200]
+    assert calls == ["api/v1/models", "v1/chat/completions"]
