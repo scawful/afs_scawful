@@ -281,3 +281,16 @@ def test_noop_context_is_removed_but_insertions_survive():
         FILES, items, ["1", "2"], "2|if True: return 1", set(), {}, None, 3
     )
     assert not good and "condition" in note
+
+
+def test_compact_recovery_keeps_task_and_scope():
+    items = e.catalog(FILES, FILES)
+    assert e.request("case", items, [], "", 8, 4) == e.request(
+        "case", items, [], "", 8, 3
+    )
+    body = e.request("case", items, ["1", "2"], "", 7, 4)
+    assert "900" in body and "hidden decoy" not in body
+    reply = json.dumps(dict(old="bug", new="X" * 901))
+    assert e.action(reply, items, ["1", "2"], 4) == ("edit", "")
+    ok, reason = e.assess(FILES, items, ["1", "2"], "", set(), {}, None, 4)
+    assert not ok and "900" in reason

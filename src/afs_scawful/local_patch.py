@@ -776,17 +776,22 @@ def register_parsers(subparsers):
 def run_command(args):
     previous_mask = os.umask(0o077)
     try:
-        if args.phase == "explore-scorecard":
-            from .explore_scorecard import scorecard as discovery_scores
-
+        if args.phase in ("scorecard", "explore-scorecard"):
             require(args.job is None, "supply a cohort instead of --job")
-            print(encode(discovery_scores(read(args.cohort))), end="")
-            return 0
-        if args.phase == "scorecard":
-            from .patch_scorecard import scorecard
-
-            require(args.job is None, "supply a cohort instead of --job")
-            print(encode(scorecard(read(args.cohort))), end="")
+            cohort = read(args.cohort)
+            discovery = (
+                isinstance(cohort, list)
+                and cohort
+                and all(
+                    isinstance(row, dict) and "job" in row and "jobs" not in row
+                    for row in cohort
+                )
+            )
+            if args.phase == "explore-scorecard" or discovery:
+                from .explore_scorecard import scorecard
+            else:
+                from .patch_scorecard import scorecard
+            print(encode(scorecard(cohort)), end="")
             return 0
         require(args.job, "--job required")
         root = args.project.resolve(strict=True)

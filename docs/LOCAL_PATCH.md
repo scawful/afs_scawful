@@ -174,3 +174,5 @@ Use a cohort of objects with `id`, absolute `project` and a single `job` per ass
 ```sh
 afs local-patch explore-scorecard --cohort "$COHORT"
 ```
+
+The ordinary `afs local-patch scorecard --cohort "$COHORT"` entry point also detects this single-job format. Keep both the interrupted job and any later recovery in the evidence. If a long response coincided with a gateway failure, first check the gateway health, lease and last response. On a new job only, `survey --compact` keeps the initial symbol-selection request and asks for shorter edits, with a 900-character replacement limit. Compare the inputs before dispatch. Label a compact recovery separately. Do not count an interrupted request as a tested patch.
