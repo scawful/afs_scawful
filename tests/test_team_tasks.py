@@ -36,7 +36,10 @@ def test_native_hint_rejects_raw_compiler_output():
     sys.platform != "darwin" or not native.YAZE.is_dir(),
     reason="requires Yaze and Mac toolchain",
 )
-def test_utility_queue_uses_current_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "lead,second_read", [(None, False), ("gemma12", False), ("gemma12", True)]
+)
+def test_utility_queue_uses_current_source(tmp_path, monkeypatch, lead, second_read):
     root = tmp_path.resolve() / "fixture"
     (root / ".context/items").mkdir(parents=True)
     for name in utility.BLOBS:
@@ -64,6 +67,8 @@ def test_utility_queue_uses_current_source(tmp_path, monkeypatch):
     args = Namespace(
         phase="team-utility-prepare",
         case="Y2",
+        lead=lead,
+        second_read=second_read,
         job=None,
         created_by="fixture",
         project=root,
@@ -77,11 +82,14 @@ def test_utility_queue_uses_current_source(tmp_path, monkeypatch):
     args.packet_sha256 = args.after_sha256 = result["packet"]
     run = p.STATE / args.job
     spec = p.read(run / "manifest.json")["spec"]
+    if lead:
+        assert spec["second_read"] is second_read
     ids = {site["name"]: k for k, site in spec["symbols"].items()}
     first, second = [ids[name] for name in utility.CASES["Y2"]["fails"]]
+    selection = ("devstral", dict(read=[first, second]))
     replies = iter(
-        [
-            ("devstral", dict(read=[first, second])),
+        [selection] * (2 if second_read else 1)
+        + [
             ("gemma12", dict(expression="1 + (action_count - 1) / column_count")),
             ("gemma12", dict(expression="1 + (item_count - 1) / columns")),
             ("granite", dict(inputs=[0, 1, 2, 31, 32, 33, 2147483647])),
@@ -139,4 +147,6 @@ def test_utility_queue_uses_current_source(tmp_path, monkeypatch):
     cohort = [dict(id="Y2", project=str(root), team=args.job)]
     result = score.scorecard(cohort)
     assert result["totals"]["verified"] == 1 and "qualification" not in result
+    if lead:
+        assert result["rows"][0]["second_read"] is second_read
     assert path.read_bytes() == original

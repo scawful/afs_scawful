@@ -426,9 +426,9 @@ Reserve an assignment as in section 8. Include exactly two plain symptoms as des
   --lead devstral --explorer signatures
 ```
 
-The first read shows signatures by default. A valid first pair earns a second look within the two-call location budget. The second prompt includes expressions from the selected functions and a bounded set of related symbols, including direct callers and similarly named functions. It uses only the approved sources. The full index stays selectable. Newly prepared guided jobs pin `recover_provisional`. If the second read discarded a function that has never been tried, recovery tries its own choices first and then considers the discarded function before ordinary retries. Locked functions stay excluded. The total budget stays the same. Earlier packets keep their recorded order. A malformed second reply leaves the first choice intact. If the initial reply is invalid, the second call goes to retrying selection. Look at `provisional`, `second_read`, `reselected` and the actual selected symbols in the scorecard. A different selection does not establish a better selection.
+The locator shows signatures by default and keeps its first valid pair. An invalid initial reply can still use the second call to retry selection. Add `--second-read` at preparation to reconsider a valid first pair with bounded source excerpts. Recovery can revisit an untried function discarded by that second read after trying its own choices. The scorecard records the selected symbols and whether a second read changed the pair.
 
-The edit prompt derives permitted calls from the syntax checker and identifies existing calls to keep intact. The grammar and sandbox remain unchanged. New prepared jobs also pin whether a rejected call can be identified by a bounded name in retry feedback. Arguments, expressions supplied by the model, exception text and private tests are excluded from that rejection message. Old jobs retain their original prompts.
+Python edits use plain expression instructions. Add `--helper-menu` at preparation to list the calls that the syntax checker permits. A rejected new call still receives bounded feedback naming the helper when available. Arguments and private check output stay out of that message. Each guided packet pins both prompt settings independently. Older packets replay using their original prompts and recovery order.
 
 Protocol 6 requires a separate boundary suite at closure. Write the tests independently and keep them outside the checkout. The baseline must fail at least one. Inspect the model diff and the original callers first.
 
@@ -439,7 +439,7 @@ Protocol 6 requires a separate boundary suite at closure. Write the tests indepe
 
 ### Guided Yaze jobs
 
-Protocol 7 uses the selected native source backend. Y1 and Y2 still use the section 11 headers. Y3 through Y6 default to Devstral leading. They compile exact function definitions and their required constants from approved tracked files with Clang C++20 and local GoogleTest. Each job starts with two failures and six passing controls. The verifier permits a replacement only within a reviewed expression span and checks every other byte. It formats the test driver with Yaze's configuration. Review the proposed source diff for readability separately.
+Protocol 7 uses the selected native source backend. Y1 and Y2 still use the section 11 headers. Y3 through Y6 default to Devstral leading. Guided native jobs also keep the first valid pair unless prepared with `--second-read`. They compile exact function definitions and their required constants from approved tracked files with Clang C++20 and local GoogleTest. Each job starts with two failures and six passing controls. The verifier permits a replacement only within a reviewed expression span and checks every other byte. It formats the test driver with Yaze's configuration. Review the proposed source diff for readability separately.
 
 | Case | Utility behavior | Independent check |
 |---|---|---|

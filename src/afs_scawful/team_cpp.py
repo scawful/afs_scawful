@@ -276,7 +276,7 @@ class NativeTeam(Team):
                 continue
             body += "\nUse distinct numeric IDs as strings."
 
-        if self.guided and not recovery and self.selected and len(self.calls) == 1:
+        if self.second_read and not recovery and self.selected and len(self.calls) == 1:
             excerpt = "\n".join(
                 f"ID {k} {site['name']}: {site.get('context', '')[:180]} Expression: {site['expression'][:240]}"
                 for k, site in self.spec["symbols"].items()

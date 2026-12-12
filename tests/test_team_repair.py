@@ -144,7 +144,8 @@ def prepared(gate, tmp_path, monkeypatch, request):
         )
     )
     if hasattr(request, "param"):
-        args.lead = request.param
+        args.lead = "devstral"
+        args.second_read, args.helper_menu = request.param
         doc = p.read(args.spec)
         doc["feedback"] = {
             "test_left_counter": "Left count is incorrect.",
@@ -377,18 +378,32 @@ def test_cohort_plan_resume_and_stop_before_close(prepared, scripted, tmp_path, 
     )
 
 
-@pytest.mark.parametrize("prepared", ["devstral"], indirect=True)
+@pytest.mark.parametrize(
+    "prepared",
+    [(False, False), (True, False), (False, True), (True, True)],
+    indirect=True,
+)
 def test_guided_reselection_and_required_owner_checks(prepared, monkeypatch):
     from afs_scawful import team_scorecard as card
 
     args = prepared
     run = p.STATE / args.job
+    spec = p.read(run / "manifest.json")["spec"]
+    assert spec["second_read"] is args.second_read
+    assert spec["helper_menu"] is args.helper_menu
+    assert spec["name_helper"] is True
+    selections = [{"read": ["2", "1"]}]
+    if args.second_read:
+        selections.insert(0, {"read": ["1", "3"]})
     replies = iter(
-        [
-            ("devstral", {"read": ["1", "3"]}),
-            ("devstral", {"read": ["2", "1"]}),
-            ("devstral", {"edits": [{"id": "E1", "expression": "2"}]}),
+        [("devstral", reply) for reply in selections]
+        + [
+            (
+                "devstral",
+                {"edits": [{"id": "E1", "expression": "unknown('private value')"}]},
+            ),
             ("devstral", {"edits": [{"id": "E1", "expression": "1"}]}),
+            ("devstral", {"edits": [{"id": "E1", "expression": "2"}]}),
             ("granite", {"inputs": [1, 2, 3, 4, 5, 6, 7]}),
         ]
     )
@@ -397,10 +412,14 @@ def test_guided_reselection_and_required_owner_checks(prepared, monkeypatch):
         expected, reply = next(replies)
         assert profile == expected and len(body) <= s.LIMIT
         assert "test_private" not in body and "test_left_counter" not in body
-        if reply.get("read") == ["2", "1"]:
+        if args.second_read and reply.get("read") == ["2", "1"]:
             assert "First choice: 1, 3" in body and "ID 2 second" in body
         if "edits" in reply:
-            assert "New calls are restricted" in body and "isinstance" in body
+            assert ("New calls are restricted" in body) is args.helper_menu
+            assert "No statements, new definitions or imports." in body
+            retry = reply["edits"][0]["expression"] == "2"
+            assert ("New helper call blocked: unknown." in body) is retry
+            assert "private value" not in body
         gpu = dict(temp_c=38, cap_w=400)
         return dict(
             profile=profile,
@@ -419,7 +438,10 @@ def test_guided_reselection_and_required_owner_checks(prepared, monkeypatch):
     for phase in ("locate", "repair", "review"):
         args.stage = phase
         args.after_sha256 = t.execute(args)["digest"]
-    assert p.read(run / "locate/receipt.json")["provisional"] == ["1", "3"]
+    location = p.read(run / "locate/receipt.json")
+    assert location["selection"] == ["2", "1"]
+    assert location["provisional"] == (["1", "3"] if args.second_read else [])
+    assert len(location["calls"]) == len(selections)
     args.phase = "team-close"
     with pytest.raises(ValueError, match="independent boundary"):
         t.execute(args)
@@ -430,11 +452,11 @@ def test_guided_reselection_and_required_owner_checks(prepared, monkeypatch):
     assert t.execute(args)["status"] == "verified"
     cohort = [dict(id="A1", project=str(args.project), team=args.job)]
     score = card.scorecard(cohort)
-    assert score["rows"][0]["reselected"]
+    assert score["rows"][0]["reselected"] is args.second_read
     assert score["totals"]["by_lead"] == dict(
         devstral=dict(assignments=1, initial=2, recovery=0, verified=1)
     )
-    prompt = run / "locate/prompt-2.txt"
+    prompt = run / "locate/prompt-1.txt"
     prompt.write_text("forged")
     with pytest.raises(ValueError, match="changed team artifact"):
         card.scorecard(cohort)

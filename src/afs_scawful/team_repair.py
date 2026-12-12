@@ -80,8 +80,18 @@ def register_team(phases):
         command.add_argument(
             "--lead",
             choices=s.SOLVERS,
-            help="Pin a lead coder and a separate recovery coder, with bounded second reads",
+            help="Pin a lead coder and a separate recovery coder",
         )
+        command.add_argument(
+            "--second-read",
+            action="store_true",
+            help="Let the locator reconsider a valid first pair using source excerpts (guided jobs)",
+        )
+    prep.add_argument(
+        "--helper-menu",
+        action="store_true",
+        help="Include the full permitted-call menu in Python edit prompts (requires --lead)",
+    )
     for name in ("spec", "regression", "audit", "probe"):
         prep.add_argument("--" + name, type=Path, required=True)
     for phase in ("team-step", "team-close"):
@@ -166,6 +176,9 @@ class Team:
         self.guided = spec.get("protocol_team") in (6, 7)
         self.protected = spec.get("protocol_team") in (4, 6)
         self.navigate = self.protected or spec.get("protocol_team") == 2
+        # Existing guided packets predate the switches and used both prompts.
+        self.second_read = self.guided and spec.get("second_read", True)
+        self.helper_menu = self.guided and spec.get("helper_menu", True)
 
     def next(self):
         if self.guided:
@@ -339,7 +352,7 @@ class Team:
             except (TypeError, ValueError, RecursionError):
                 continue
             self.selected = picked
-            if self.guided and not recovery and not retry:
+            if self.second_read and not recovery and not retry:
                 evidence = nav.second_read(funcs, picked, self.spec["prompt"])
                 self.reconsider(body, schema, evidence)
             return
@@ -378,6 +391,7 @@ class Team:
                 "No statements, helpers or imports.",
                 "No statements, new definitions or imports.",
             )
+        if self.helper_menu:
             hints = feedback.helper_hints(refs)
             p.require(len(body) + len(hints) + 1 <= s.LIMIT, "hints exceed budget")
             body += "\n" + hints
@@ -508,7 +522,7 @@ class Team:
                     " "
                     * (
                         2450
-                        if self.guided
+                        if self.helper_menu
                         else 1300
                         if self.protected
                         else 950
@@ -769,7 +783,11 @@ def execute(args):
 
         p.require(args.job is None, "unexpected job")
         return team_tasks.prepare(
-            root, args.case, args.created_by, lead=getattr(args, "lead", None)
+            root,
+            args.case,
+            args.created_by,
+            lead=getattr(args, "lead", None),
+            second_read=getattr(args, "second_read", False),
         )
     if args.phase == "team-cpp-prepare":
         from . import team_cpp
@@ -800,16 +818,24 @@ def execute(args):
                 "need a measured view and two symptoms",
             )
             extra.update(protocol_team=4, explorer=args.explorer)
-        if getattr(args, "lead", None):
+        lead = getattr(args, "lead", None)
+        second_read = getattr(args, "second_read", False)
+        helper_menu = getattr(args, "helper_menu", False)
+        p.require(
+            lead or not (second_read or helper_menu), "prompt options require --lead"
+        )
+        if lead:
             p.require(
-                extra["feedback"] and args.lead in s.SOLVERS,
+                extra["feedback"] and lead in s.SOLVERS,
                 "two symptoms and a valid lead required",
             )
             extra.update(
                 protocol_team=6,
                 name_helper=True,
                 recover_provisional=True,
-                lead=args.lead,
+                lead=lead,
+                second_read=second_read,
+                helper_menu=helper_menu,
                 explorer=extra.get("explorer", "signatures"),
             )
         return s.prepare(

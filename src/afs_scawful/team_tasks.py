@@ -68,11 +68,12 @@ def _inputs(backend):
     return {"sources": backend.BLOBS}
 
 
-def prepare(root, exercise, created_by, *, lead=None):
+def prepare(root, exercise, created_by, *, lead=None, second_read=False):
     u = backend_for(exercise)
     if u is not team_utility and lead is None:
         lead = "devstral"
     p.require(lead is None or lead in s.SOLVERS, "invalid repair lead")
+    p.require(lead or not second_read, "--second-read requires a guided job")
     case = u.CASES[exercise]
     head = p.git(root, "rev-parse", "HEAD").decode().strip()
     files, style = cpp.sources(root, head, live=True, backend=u)
@@ -106,7 +107,12 @@ def prepare(root, exercise, created_by, *, lead=None):
         verifier=team_gate.digest(Path(u.__file__)),
     )
     if lead is not None:
-        spec.update(protocol_team=7, lead=lead, recover_provisional=True)
+        spec.update(
+            protocol_team=7,
+            lead=lead,
+            recover_provisional=True,
+            second_read=second_read,
+        )
     return cpp.publish(root, created_by, spec, baseline, _inputs(u))
 
 
