@@ -23,4 +23,4 @@ def test_extension_cli_registers_alongside_core_command_groups() -> None:
     register_parsers(subparsers)
     commands = _command_choices(parser)
 
-    assert {"training", "claude", "gateway", "vastai"} <= commands
+    assert {"training", "claude", "gateway", "vastai", "local-patch"} <= commands

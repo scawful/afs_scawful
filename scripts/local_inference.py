@@ -24,6 +24,19 @@ TOOL_NAMES = {
     "afs_search", "afs_context_status", "afs_list_tasks", "git_status", "git_history",
 }
 VISION = {"gemma12", "devstral", "glimmer"}
+PATCH_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "line_patch",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+            "required": ["old", "new"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -328,8 +341,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         vision = self.path == "/vision"
         structured = self.path == "/tool-chat"
-        if vision or structured:
-            header = "X-Relay-Vision" if vision else "X-Relay-Tools"
+        patch = self.path == "/patch"
+        if vision or structured or patch:
+            header = {"/patch": "X-AFS-Patch", "/vision": "X-Relay-Vision",
+                      "/tool-chat": "X-Relay-Tools"}[self.path]
             if (
                 self.server.server_address[0] != "127.0.0.1"
                 or self.headers.get(header) != "1"
@@ -348,6 +363,9 @@ class Handler(BaseHTTPRequestHandler):
                 key, messages, tools = validate_tools(payload)
             else:
                 key, messages = (validate_vision if vision else validate)(payload)
+                if patch and (key != "gemma12" or len(messages) != 1
+                              or set(payload) != {"model", "messages"}):
+                    return self.reply(400, {"error": "Expected one Gemma edit request."})
         except (TypeError, ValueError, RecursionError):
             if structured:
                 return self.reply(400, {"error": "Invalid Relay tool conversation."})
@@ -370,6 +388,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         try:
             models = api("api/v1/models")["models"]
+            if patch and any(i["id"] != "afs-gemma12" for m in models
+                             for i in m.get("loaded_instances", [])):
+                return self.reply(409, {"error": "Another model is active."})
             profile = profiles(models)[key]
             if vision and not profile["vision"]:
                 raise RuntimeError("Vision is unavailable for this profile.")
@@ -388,11 +409,16 @@ class Handler(BaseHTTPRequestHandler):
             )
             if structured:
                 request["tools"] = tools
+            elif patch:
+                request.update(temperature=0, reasoning_effort="none", response_format=PATCH_FORMAT)
             elif key == "granite" and not vision:
                 # With reasoning on, Granite can exhaust all 1536 tokens before any visible text.
                 request["reasoning_effort"] = "none"
             output = api("v1/chat/completions", request)
             answer = output["choices"][0]["message"]
+            if patch and (output.get("model") != name or answer.get("tool_calls")
+                          or output["choices"][0].get("finish_reason") != "stop"):
+                raise ValueError("Incomplete patch or unexpected model")
             if structured:
                 self.reply(200, {
                     field: answer[field]

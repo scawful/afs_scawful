@@ -6,7 +6,7 @@ import argparse
 
 
 def register_parsers(subparsers: argparse._SubParsersAction) -> None:
-    """Register the gateway and vastai groups; core AFS already owns training and claude."""
+    """Register personal AFS commands alongside core training and Claude."""
     try:
         from afs_scawful import gateway_cli
     except Exception as exc:  # pragma: no cover - defensive boundary
@@ -15,3 +15,6 @@ def register_parsers(subparsers: argparse._SubParsersAction) -> None:
         ) from exc
 
     gateway_cli.register_parsers(subparsers)
+    from . import local_patch
+
+    local_patch.register_parsers(subparsers)

@@ -2,6 +2,8 @@
 
 Use the existing AFS runtime to answer a specific implementation question. The following commands run from the afs-scawful root.
 
+For a reproducible bug with a failing test, [ask Gemma 12B for a patch and have AFS verify it](LOCAL_PATCH.md).
+
 ```sh
 python3 scripts/local_context.py scawfulbot 'How are Markdown tasks extracted?'
 python3 scripts/local_context.py halext-org 'Where can an owner revoke a task share?'

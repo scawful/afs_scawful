@@ -267,3 +267,53 @@ def test_granite_text_budget(monkeypatch, profile, endpoint, visible, status):
     assert [code for code, data in replies] == [status]
     if endpoint == "chat":
         assert "internal" not in str(replies)
+
+
+@pytest.mark.parametrize("case, status", [
+    ("success", 200), ("phone", 403), ("browser", 403), ("no-opt-in", 403),
+    ("tools", 400), ("profile", 400), ("busy", 409), ("truncated", 502),
+    ("wrong-model", 502), ("ordinary", 200),
+])
+def test_private_patch_mode(monkeypatch, case, status):
+    import io
+    from email.message import Message
+
+    def backend(path, payload=None):
+        if path == "api/v1/models":
+            return {"models": [{
+                "key": chat.PROFILES["gemma12"][2],
+                "loaded_instances": [{"id": "other" if case == "busy" else "afs-gemma12"}],
+            }]}
+        assert path == "v1/chat/completions" and payload["model"] == "afs-gemma12"
+        assert "tools" not in payload
+        if case == "ordinary":
+            assert "reasoning_effort" not in payload and "response_format" not in payload
+        else:
+            assert payload["reasoning_effort"] == "none" and payload["temperature"] == 0
+            assert payload["response_format"]["json_schema"]["schema"]["required"] == ["old", "new"]
+        return {"model": "other" if case == "wrong-model" else payload["model"],
+                "choices": [{"finish_reason": "length" if case == "truncated" else "stop",
+                             "message": {"content": "ok", "reasoning_content": "hidden"}}]}
+
+    monkeypatch.setattr(chat, "api", backend)
+    payload = dict(model="granite" if case == "profile" else "gemma12",
+                   messages=[dict(role="user", content="change one line")])
+    if case == "tools":
+        payload["tools"] = []
+    raw = json.dumps(payload).encode()
+    headers = Message()
+    headers["Content-Type"] = "application/json"
+    headers["Content-Length"] = str(len(raw))
+    headers["X-AFS-Chat"] = "1"
+    if case != "no-opt-in":
+        headers["X-AFS-Patch"] = "1"
+    if case == "browser":
+        headers["Origin"] = "http://localhost:18766"
+    replies = []
+    chat.Handler.do_POST(SimpleNamespace(
+        headers=headers, allowed=lambda: True, path="/chat" if case == "ordinary" else "/patch",
+        server=SimpleNamespace(server_address=("100.64.0.2" if case == "phone" else "127.0.0.1", chat.PORT)),
+        rfile=io.BytesIO(raw), reply=lambda code, data: replies.append((code, data)),
+    ))
+    assert [code for code, _ in replies] == [status]
+    assert "hidden" not in str(replies)
