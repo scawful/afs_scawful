@@ -79,6 +79,7 @@ def audit(root, job, run, session):
             [],
             "Start by locating the relevant functions.",
             e.MAX_TURNS,
+            spec.get("protocol", 1),
         ),
         "unexpected initial prompt",
     )
@@ -95,7 +96,7 @@ def audit(root, job, run, session):
             and blob(folder / "prompt.txt", turn["prompt"]) == expected,
             "changed turn",
         )
-        op, arg = e.action(raw["content"])
+        op, arg = e.action(raw["content"], items, opened, spec.get("protocol", 1))
         p.require(op == turn["action"], "action mismatch")
         time = raw["request_seconds"]
         p.require(math.isfinite(time) and time >= 0, "invalid time")
@@ -168,7 +169,12 @@ def audit(root, job, run, session):
         )
         if number < len(turns):
             expected = e.request(
-                job.prompt, items, opened, turn["feedback"], e.MAX_TURNS - number
+                job.prompt,
+                items,
+                opened,
+                turn["feedback"],
+                e.MAX_TURNS - number,
+                spec.get("protocol", 1),
             )
     p.require(
         (ok and session["status"] == "needs_review")
@@ -180,6 +186,7 @@ def audit(root, job, run, session):
         "missing terminal attempt",
     )
     return dict(
+        protocol=spec.get("protocol", 1),
         history=history,
         read=sorted(visible),
         attempted=sorted(attempted),

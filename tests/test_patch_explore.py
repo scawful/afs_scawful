@@ -216,3 +216,29 @@ def test_uncertain_dispatch_is_not_replayed_or_scored(discovery, monkeypatch):
     assert not (run.parent.parent / "gpu.lock").exists()
     with pytest.raises(ValueError):
         e.explore(args, root, job, run)
+
+
+def test_symbol_selection_and_explicit_anchors():
+    items = e.catalog(FILES, FILES)
+    assert e.paired_action("second", "first", items, []) == ("read", "2 1")
+    assert e.paired_action("absent", "first", items, [])[0] == "invalid"
+    assert e.paired_action("other.py", "first", items, [])[0] == "invalid"
+    assert e.paired_action(
+        "wrong values", "2|    return 1\n4|    return 2", items, ["1", "2"]
+    ) == ("edit", FIX)
+    assert e.action('{"old":"first","new":"second"}') == ("invalid", "")
+    assert e.action('{"old":"first","new":"second"}', items, [], 2) == ("read", "1 2")
+
+
+def test_symbol_exchange_has_no_unselected_bodies(discovery):
+    args, root, job, run, replies = discovery
+    replies.extend(
+        [("first", "second"), ("wrong values", "2|    return 1\n4|    return 2")]
+    )
+    pending = e.explore(args, root, job, run)
+    args.reviewed_sha256 = pending["patch"]
+    args.hold = None
+    e.review(args, root, job, run)
+    row = scores.scorecard([dict(id="A", job=job.id, project=str(root))])["rows"][0]
+    assert row["protocol"] == 2
+    assert row["edited_functions"] == ["a.py:first", "b.py:second"]

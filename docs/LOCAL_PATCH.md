@@ -113,3 +113,64 @@ afs local-patch scorecard --cohort "$COHORT"
 This command reads recorded evidence offline. Keep each original test selection, regression file, source and Git revision fixed across attempts. A retry requires a failed job or a documented review hold. Record additional probes separately and retain their findings in the holds. The operator supplies the assignment list and review notes. AFS checks the listed jobs, dispatches, reviewed diff hashes, successful receipts and test identities. It rejects duplicate attempts and inconsistent groups. Save reports with private permissions.
 
 Compare `verified_first` with `first_without_hold` and `latest_without_hold`. The test count covers the latest successful candidates once per assignment. Request times include SSH and inference, excluding preflight, operator review and pytest. Missing timings stay unknown. Before adopting a proposal, recheck the live files and inspect lint changes and behavioral edge cases. A passing score never applies the proposal.
+
+## 6. Ask Gemma to locate a defect
+
+Use discovery for a behavioral report that spans multiple Python functions. Keep the preceding one-line workflow for a known edit location. In discovery one AFS job covers the entire exchange, with an immutable folder for each model turn. AFS holds the job claim through review. The GPU lease lasts only for a single inference request.
+
+### Author the case
+
+Choose a clean, tracked implementation scope of 3–20 Python files, including plausible alternatives. Review the **entire** scope for sensitive material. Any function body in these files can reach MM. The Mac builds a sorted index of top-level functions and class methods. The model can search for literal strings in this index and its function bodies, and read up to four sections per request. Sections contain at most 60 lines and use session-wide line numbers. Only visible lines can be replaced. No shell, arbitrary filenames, network tools, personal records, test modules or owner diagnoses are provided to the model.
+
+Write a private JSON specification in `SPEC` and a trusted standalone pytest file in `REGRESSION`. AFS needs absolute project and exact Git revision, a symptom-only prompt, source paths, any import dependencies, zero or one native pytest module, and exact failing test names. Supply passing controls too. The following illustrates the fields for a three-module project.
+
+```json
+{
+  "root": "/absolute/path/to/project",
+  "head": "full Git commit ID",
+  "prompt": "A successfully retried operation still appears failed. The reverse transition retains the previous completion time. Preserve unrelated metadata.",
+  "sources": ["jobs.py", "records.py", "status.py"],
+  "include": [],
+  "tests": ["tests/test_records.py"],
+  "fails": ["test_retry", "test_invalidation"]
+}
+```
+
+```sh
+JOB=$(afs jobs create 'Diagnose inconsistent status' --path "$PWD" \
+  --scope python-discovery --created-by "$USER" \
+  --prompt "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["prompt"])' "$SPEC")" \
+  --expected-output 'One reviewed proposal, no checkout writes.')
+afs jobs claim "$JOB" --agent gemma12-medical-mechanica --lease-seconds 7200 --path "$PWD" --json
+RUN="$HOME/.local/state/afs/local-patches/$JOB"
+afs local-patch --project "$PWD" --job "$JOB" survey --spec "$SPEC" --regression "$REGRESSION"
+cat "$RUN/prompt.txt"
+```
+
+Review the manifest, expected failures, approved files and exact initial prompt. Set `PACKET` to the returned `packet_sha256`. Only the following step uses the GPU. It requires the same private gateway, project trust, compute coordination and sandbox authorization as the earlier loop.
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" explore \
+  --packet-sha256 "${PACKET:?Review survey first}" --confirm-mm-gpu --allow-sandbox-checks
+```
+
+The first request asks for two exact function names. AFS resolves these against the approved index. Gemma can request more code by symbol, section or literal search. The next prompt shows only selected bodies and asks for numbered replacements. The scorecard replays the original protocol for older jobs.
+
+The model has eight total requests, including at most three edit proposals. It must inspect two distinct functions before editing. A single proposal may replace up to eight visible source lines in one or more modules. AFS adds indentation, validates each replacement, checks the combined diff in a temporary directory and compares pytest identities. Structural checks deliberately restrict new calls and syntax. AFS reports bounded diagnostics and counts to Gemma. Assertions, test names and raw logs stay local.
+
+### Decide and reproduce
+
+At `needs_review`, read the actual diff in the returned `proposal` file. Review neighboring code and probe any uncovered edge cases independently. Set `DIFF` to the reviewed SHA-256. Add `--hold 'specific reason'` if it passes tests but needs revision.
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" review \
+  --packet-sha256 "$PACKET" --reviewed-sha256 "${DIFF:?Review the diff first}"
+```
+
+Review reconstructs the transcript, reproduces the failing baseline and tests the exact patch again. Review and exhaustion close the job and release its claim. No command in this workflow applies a patch to a project. An interrupted request is separate from a failed proposal. Inspect its last receipt and ownership before preparing a fresh job. Never clear a dispatch marker to repeat an uncertain submission.
+
+Use a cohort of objects with `id`, absolute `project` and a single `job` per assignment. Preserve the Git objects and job folders for offline replay. The scorecard counts a first pass from the first **edit**, after any discovery turns. Compare searched sections, functions actually read, proposed edits, tests and review holds separately.
+
+```sh
+afs local-patch explore-scorecard --cohort "$COHORT"
+```
