@@ -124,6 +124,10 @@ def assignment(entry):
         solver = p.read(run / k / "solver.json")
         proof = info["results"][k]
         history = solver["steps"]
+        replies = [
+            p.read(run / k / f"turn-{i}/response.json")
+            for i in range(1, len(history) + 1)
+        ]
         edits = [t for t in history if t["action"] not in ("read", "invalid")]
         results[k] = dict(
             status=outcome["results"][k],
@@ -138,15 +142,21 @@ def assignment(entry):
             complete=not solver["remaining"],
             retained=solver["accepted"],
             requests=len(history),
+            duplicate_prompts=len(history) - len({t["prompt"] for t in history}),
+            truncated=sum(r["finish"] == "length" for r in replies),
+            invalid=sum(t["action"] == "invalid" for t in history),
             seconds=round(sum(t["seconds"] for t in history), 4),
             patch=solver["patch"],
             control=proof,
         )
+    manifest = p.read(run / "manifest.json")
     return dict(
         id=entry["id"],
+        mode="focus" if manifest["spec"].get("focus") else "standard",
+        initial=manifest["initial"],
         project=str(root),
         pair=job.id,
-        head=p.read(run / "manifest.json")["spec"]["head"],
+        head=manifest["spec"]["head"],
         artifacts=str(run),
         tests=len(base["names"]),
         failures=len(base["failed"]),
@@ -171,6 +181,11 @@ def scorecard(cohort):
         "invalid or duplicate assignment",
     )
     rows = [assignment(row) for row in cohort]
+    p.require(
+        len({r["mode"] for r in rows}) == 1
+        and len({(r["project"], r["head"], r["initial"]) for r in rows}) == len(rows),
+        "separate protocol variants and repeated assignments",
+    )
     totals = {}
     for k in s.SOLVERS:
         entries = [row["solvers"][k] for row in rows]
@@ -179,6 +194,9 @@ def scorecard(cohort):
                 name: sum(e[name] for e in entries)
                 for name in (
                     "requests",
+                    "duplicate_prompts",
+                    "truncated",
+                    "invalid",
                     "reads",
                     "first_improved",
                     "proposals",
@@ -202,6 +220,7 @@ def scorecard(cohort):
             median_seconds=round(median(e["seconds"] for e in entries), 4),
         )
     return dict(
+        mode=rows[0]["mode"],
         models=s.MODELS,
         assignments=len(rows),
         failures=sum(r["failures"] for r in rows),

@@ -42,6 +42,11 @@ def register_pair(phases):
     prep = phases.add_parser(
         "syntax-prepare", help="Freeze a matched multi-function assignment"
     )
+    prep.add_argument(
+        "--focus",
+        action="store_true",
+        help="Show one self-selected function at a time and retire retained edits",
+    )
     for name in ("spec", "regression", "audit", "probe"):
         prep.add_argument("--" + name, type=Path, required=True)
     for name in ("syntax-run", "syntax-audit", "syntax-close"):
@@ -244,7 +249,7 @@ def sites(fn):
             yield "call", node.value
 
 
-def context(task, files, scope, opened, note):
+def context(task, files, scope, opened, note, *, focus=False):
     funcs = functions(files, scope)
     names = "\n".join(f"{k} {path}:{name}" for k, (path, name, _) in funcs.items())
     body = (
@@ -262,7 +267,7 @@ def context(task, files, scope, opened, note):
             + "\n"
         )
     else:
-        for key in opened:
+        for key in opened[:1] if focus else opened:
             path, name, fn = funcs[key]
             src = files[path]
             body += (
@@ -284,15 +289,25 @@ def context(task, files, scope, opened, note):
                 ref = f"E{len(refs) + 1}"
                 refs[ref] = Site(path, name, node, role)
                 body += f"{ref} {role} = {expr}\n"
-        body += (
-            "\nFix just ONE function now. Choose one expression ID (up to three if essential in that same function). "
-            "Replace just its expression, omitting if, return, assignment and indentation. "
-            "Keep existing constraints. No imports, definitions or new helpers. "
-            'Reply {"id":"E<number>","expression":"one Python expression"}. '
-            'For multiple use {"edits":{"E1":"...","E2":"..."}} only in that same function. Use single quotes in Python. The next turn will show the accepted source. '
-            'To inspect different functions instead use {"read":["name","name"]}.\n'
-        )
-        if len(body) + len(names) < LIMIT - 1200:
+        if focus:
+            body += (
+                "\nYou already selected this function. The verifier handles the other functions separately. "
+                "Change only this function. Preserve its existing checks. Use the expression IDs above. "
+                "Choose the smallest change that fixes its part of the bug. "
+                'Output only {"id":"E<number>","expression":"replacement expression"}, '
+                'or {"edits":{"E1":"...","E2":"..."}} for linked edits in this function. '
+                "No statements, comments, markdown, new helper calls or further reads. Use single quotes inside Python.\n"
+            )
+        else:
+            body += (
+                "\nFix just ONE function now. Choose one expression ID (up to three if essential in that same function). "
+                "Replace just its expression, omitting if, return, assignment and indentation. "
+                "Keep existing constraints. No imports, definitions or new helpers. "
+                'Reply {"id":"E<number>","expression":"one Python expression"}. '
+                'For multiple use {"edits":{"E1":"...","E2":"..."}} only in that same function. Use single quotes in Python. The next turn will show the accepted source. '
+                'To inspect different functions instead use {"read":["name","name"]}.\n'
+            )
+        if not focus and len(body) + len(names) < LIMIT - 1200:
             body += "Available symbols:\n" + names + "\n"
     body += "Verifier: " + note
     p.require(len(body) <= LIMIT, "context exceeds budget")
@@ -567,6 +582,8 @@ def prepare(args, root, job, run):
             "probe_seed",
         )
     }
+    if getattr(args, "focus", False):
+        spec["focus"] = True
     p.require(
         0 < len(spec["probe_domain"]) <= 500 and len(spec["fails"]) >= 2,
         "need probe domain and independent failures",
@@ -620,6 +637,7 @@ def pinned(root, job, run, digest):
 def trial(root, spec, original, base, attempt, profile, job, check=None):
     """The offline verifier replays the exact sequence and decisions using recorded test receipts."""
     live = check is not None
+    focus = spec.get("focus", False)
     active = original
     remaining = set(base["failed"])
     note = "Locate the affected functions."
@@ -631,7 +649,7 @@ def trial(root, spec, original, base, attempt, profile, job, check=None):
     for index in range(1, MAX_TURNS + 1):
         folder = attempt / f"turn-{index}"
         body, refs, funcs = context(
-            spec["prompt"], active, spec["sources"], opened, note
+            spec["prompt"], active, spec["sources"], opened, note, focus=focus
         )
 
         def evidence(name, text):
@@ -668,7 +686,16 @@ def trial(root, spec, original, base, attempt, profile, job, check=None):
             data = decode(raw["content"])
             p.require(isinstance(data, dict), "expect object")
             if set(data) == {"read"}:
+                p.require(not focus or not opened, "edit the selected function")
                 picked = selection(data["read"], funcs)
+                if focus:
+                    p.require(
+                        all(
+                            funcs[k][0] + ":" + funcs[k][1] not in accepted
+                            for k in picked
+                        ),
+                        "retained function",
+                    )
                 context(
                     spec["prompt"],
                     active,
@@ -758,6 +785,15 @@ def trial(root, spec, original, base, attempt, profile, job, check=None):
                 else:
                     event["action"] = "rolled_back"
                     note = f"Rolled back {symbol.split(':')[-1]}. {len(failures - remaining)} regressions. Try a different expression."
+        if focus and opened and event["action"] != "read":
+            current = opened.pop(0)
+            event["focus"] = funcs[current][0] + ":" + funcs[current][1]
+            if event["action"] != "retained":
+                opened.append(current)
+            if opened and opened[0] != current:
+                note = "Now address the displayed function. Previously retained edits are locked."
+            elif not opened and remaining:
+                note = "Select different functions to address the remaining failures."
         if opened:
             note += f" {len(remaining)} original failures still open. {MAX_EDITS - proposals} proposals left."
         event.update(after=len(remaining), feedback=note)

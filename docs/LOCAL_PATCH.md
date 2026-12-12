@@ -234,3 +234,9 @@ afs local-patch scorecard --cohort "$COHORT"
 ```
 
 The cohort is a JSON array with one object per pair, for example `[{"id":"A1","project":"/absolute/project","pair":"job-id"}]`. Offline replay uses Git objects, the same formatter and the bound receipts. It issues no model requests and runs no candidate code. Preserve the original job, Git objects and local artifacts. Report completed tests, review outcomes, partial repairs and transport failures separately. The reported median sums completion request times per assignment and excludes activation, preflight and sandbox time.
+
+### Focused retry
+
+For a fresh job, add `--focus` to `syntax-prepare` to present one self-selected function at a time. The model starts with the same index and chooses the functions itself. AFS rotates to the next selection after an unsuccessful attempt, removes retained functions from the edit list, and rejects redundant reads while a selected function is waiting. A retained change stays in the combined sandbox diff. Expression IDs are local to the current prompt.
+
+Keep this diagnostic in its own cohort. A retry on previously seen tasks can diagnose a loop or show that the interface matters. Use fresh assignments to estimate general performance. The scorecard refuses a mix of modes or duplicate assignments. Repeated prompts, truncated replies and edits that reached verification are counted separately.

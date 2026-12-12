@@ -290,3 +290,35 @@ def test_transport_ends_job(pair, monkeypatch):
     assert queue.get(args.job).status == "failed"
     with pytest.raises(ValueError):
         s.execute(args, root)
+
+
+def test_focus_retains_and_moves_on(monkeypatch, tmp_path):
+    files = {**FILES, p.REGRESSION: CHECKS}
+    spec = dict(sources=list(FILES), prompt="Fix both counters.", tests=[], focus=True)
+    base = p.check(ROOT, files, p.REGRESSION, "baseline")
+    replies = iter(
+        [
+            {"read": [1, 2]},
+            {"id": "E1", "expression": "1"},
+            {"read": [1, 2]},
+            {"id": "E1", "expression": "2"},
+        ]
+    )
+
+    def respond(profile, body, job, check):
+        data = next(replies)
+        if data.get("expression") == "2":
+            assert "def second()" in body and "def first()" not in body
+        return response(profile, data, body)
+
+    monkeypatch.setattr(s, "send", respond)
+    args = (ROOT, spec, files, base, tmp_path, "devstral", None)
+    summary, changed, diff = actual = s.trial(*args, check=lambda: None)
+    assert [step["action"] for step in summary["steps"]] == [
+        "read",
+        "retained",
+        "invalid",
+        "retained",
+    ]
+    assert summary["failed"] == [] and set(changed) == {"a.py", "b.py"}
+    assert s.trial(*args) == actual
