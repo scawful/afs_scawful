@@ -21,7 +21,7 @@ ValueError TypeError KeyError RuntimeError
 )
 _METHODS = set(
     """
-append add get items values keys startswith endswith strip lstrip rstrip split rsplit
+append add get items values keys pop copy update sort startswith endswith strip lstrip rstrip split rsplit
 splitlines replace casefold upper lower join partition removeprefix removesuffix match
 fullmatch search sub find findall group groups loads dumps isdigit isdecimal isspace
 isoformat fromisoformat astimezone strftime strptime timestamp total_seconds
@@ -30,11 +30,12 @@ is_file is_dir exists expanduser resolve as_posix relative_to is_absolute
 )
 
 
-def screen(source, path, plan, content):
-    changed, _ = p.edit(source, path, plan["lines"], content)
+def screen(source, path, plan, content, *, index=None):
+    changed, _ = p.edit(source, path, plan["lines"], content, index=index)
     edit = json.loads(content)
     lines = source.splitlines()
-    index = lines.index(edit["old"])
+    if index is None:
+        index = lines.index(edit["old"])
     new = edit["new"].splitlines()
     if any(line.rstrip() != line for line in new):
         raise p.RejectedEdit("Remove trailing whitespace on all replacement lines.")

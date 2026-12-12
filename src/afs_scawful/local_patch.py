@@ -1,4 +1,4 @@
-"""One reviewed Python edit from a claimed AFS job. The owner checkout stays untouched."""
+"""Reviewed Python edits from claimed AFS jobs. The owner checkout stays untouched."""
 
 from __future__ import annotations
 
@@ -192,7 +192,7 @@ Do not return a filename, Markdown, a test or an explanation."""
     return body
 
 
-def edit(source, path, window, response):
+def edit(source, path, window, response, *, index=None):
     require(
         isinstance(response, str) and len(response) <= 2048, "invalid proposal size"
     )
@@ -215,12 +215,19 @@ def edit(source, path, window, response):
         "invalid replacement lines",
     )
     lines = physical_lines(source)
-    require(
-        lines.count(old + "\n") == 1 and old in span(lines, window).split("\n"),
-        "stale, ambiguous or out-of-scope line",
-    )
+    if index is None:
+        require(
+            lines.count(old + "\n") == 1 and old in span(lines, window).split("\n"),
+            "stale, ambiguous or out-of-scope line",
+        )
+        index = lines.index(old + "\n")
+    else:
+        require(
+            window == f"{index + 1}:{index + 1}" and span(lines, window) == old + "\n",
+            "stale numbered line",
+        )
     changed = lines.copy()
-    changed[lines.index(old + "\n")] = new + "\n"
+    changed[index] = new + "\n"
     result = "".join(changed)
     ast.parse(result)
     diff = "".join(
@@ -369,7 +376,7 @@ def check(root, files, test, phase):
             "-q",
             "--junitxml",
             str(xml),
-            test,
+            *([test] if test and test != REGRESSION else []),
             regression,
         ]
         result = run_verification_execution(
@@ -701,6 +708,9 @@ def register_parsers(subparsers):
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--job", help="Required for prepare, propose, loop and verify")
     phases = parser.add_subparsers(dest="phase", required=True)
+    from .patch_explore import register
+
+    register(phases)
     loop = phases.add_parser(
         "loop",
         help="Try bounded private Gemma edits and sandbox checks, stopping for final review",
@@ -766,6 +776,12 @@ def register_parsers(subparsers):
 def run_command(args):
     previous_mask = os.umask(0o077)
     try:
+        if args.phase == "explore-scorecard":
+            from .explore_scorecard import scorecard as discovery_scores
+
+            require(args.job is None, "supply a cohort instead of --job")
+            print(encode(discovery_scores(read(args.cohort))), end="")
+            return 0
         if args.phase == "scorecard":
             from .patch_scorecard import scorecard
 
@@ -777,6 +793,12 @@ def run_command(args):
         job = owner(root, args.job)
         run = STATE / job.id
         require(run.resolve() == run, "linked state directory")
+        if args.phase in ("survey", "explore", "review"):
+            from . import patch_explore
+
+            result = getattr(patch_explore, args.phase)(args, root, job, run)
+            print(encode(result), end="")
+            return 2 if result["status"] == "exhausted" else 0
         if args.phase == "loop":
             from .patch_retry import run_loop
 
