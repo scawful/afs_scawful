@@ -86,6 +86,7 @@ def queued(tmp_path, monkeypatch):
             returncode=0 if ok else 1,
             names=["tests.test_native::test_native", failed],
             request_hash=phase,
+            duration_seconds=0.2,
             failed=[] if ok else [failed],
             status="passed" if ok else "failed",
             output="fixture",
@@ -101,6 +102,7 @@ def queued(tmp_path, monkeypatch):
             profile=patch.PROFILE,
             model_key=patch.MODEL,
             host="medical-mechanica",
+            request_seconds=1.25,
             content=proposal(),
         )
 
@@ -152,6 +154,37 @@ def test_end_to_end_review_and_close(queued):
     )
     assert (repo / "value.py").read_text() == "value = 0\n"
     assert len(calls) == 1 and len(list(run.glob("check-*/verified.json"))) == 2
+
+
+def test_scorecard_rechecks_closed_job_offline(queued):
+    from afs_scawful.patch_scorecard import scorecard
+
+    repo, _, run, invoke, digest, calls = queued
+    assert invoke("propose", "--confirm-mm-gpu", "--packet-sha256", digest) == 0
+    cohort = [dict(id="A", project=str(repo), jobs=[run.name])]
+    open_report = scorecard(cohort)
+    assert open_report["pending"] == 1 and not open_report["verified"]
+    diff = run / "proposal.diff"
+    assert (
+        invoke(
+            "verify",
+            "--packet-sha256",
+            digest,
+            "--reviewed-sha256",
+            patch.sha(diff.read_text()),
+            "--close",
+        )
+        == 0
+    )
+    report = scorecard(cohort)
+    assert report["verified_first"] == report["verified"] == 1
+    assert report["median_request_seconds"] == 1.25
+    assert report["passing_test_executions"] == 2
+    assert report["rows"][0]["attempts"][0]["pytest_seconds"] == 0.4
+    assert len(calls) == 1
+    diff.write_text("different diff")
+    with pytest.raises(ValueError, match="receipt mismatch"):
+        scorecard(cohort)
 
 
 @pytest.mark.parametrize(
@@ -306,3 +339,44 @@ def test_unverified_candidate_never_closes_the_job(queued, monkeypatch, problem)
     assert not list(run.glob("check-*/verified.json"))
     assert queue.get(run.name).status == "running"
     assert len(calls) == 1
+
+
+def test_personal_project_contexts_are_pinned(tmp_path, monkeypatch):
+    bot = tmp_path / "lab/bot"
+    bot.mkdir(parents=True)
+    oracle = tmp_path / "oracle"
+    oracle.mkdir()
+    lab_ctx = bot.parent / ".context"
+    lab_ctx.mkdir()
+    trusted = tmp_path / ".context/projects/oracle-of-secrets"
+    trusted.mkdir(parents=True)
+    monkeypatch.setattr(patch, "BOT", bot)
+    monkeypatch.setattr(patch, "ORACLE", oracle)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert patch.project_context(bot) == lab_ctx
+    (oracle / ".context").symlink_to(trusted)
+    assert patch.project_context(oracle) == trusted
+    (bot / ".context").symlink_to(trusted)
+    with pytest.raises(ValueError):
+        patch.project_context(bot)
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    (other / ".context").symlink_to(lab_ctx)
+    monkeypatch.setattr(patch, "ORACLE", other)
+    with pytest.raises(ValueError):
+        patch.project_context(other)
+
+
+@pytest.mark.skipif(not shutil.which("sandbox-exec"), reason="Mac-only verifier")
+@pytest.mark.parametrize(
+    "test", ["Scripts/Generate/tests/test_name.py", "Tests/test_name.py"]
+)
+def test_nested_class_collection(test):
+    root = Path(__file__).resolve().parents[1]
+    files = {
+        test: "import unittest\nclass Checks(unittest.TestCase):\n    def test_ok(self): assert True\n",
+        patch.REGRESSION: "def test_regression(): assert False\n",
+    }
+    assert patch.is_test(test)
+    result = patch.check(root, files, test, "class-methods")
+    patch.check_baseline(result, ["test_regression"])

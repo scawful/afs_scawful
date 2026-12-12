@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +29,8 @@ AGENT = "gemma12-medical-mechanica"
 PROFILE = "gemma12"
 MODEL = "gemma-4-12b-it-qat"
 REGRESSION = "tests/test_patch_regression.py"
+ORACLE = Path.home() / "src/hobby/oracle-of-secrets"
+BOT = Path.home() / "src/lab/scawfulbot"
 SSH = [
     "ssh",
     "-T",
@@ -75,16 +78,29 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], timeout=15)
 
 
+def project_context(root):
+    """Allow the two known workspace layouts without following arbitrary links."""
+    context = root / ".context"
+    if root == BOT and not os.path.lexists(context):
+        context = root.parent / ".context"
+    if root == ORACLE and context.is_symlink():
+        expected = Path.home() / ".context/projects/oracle-of-secrets"
+        require(context.resolve(strict=True) == expected, "unexpected Oracle context")
+        context = expected
+    require(
+        context.is_dir() and context.resolve() == context,
+        "project AFS context required",
+    )
+    return context
+
+
 def owner(root, job_id):
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job_id), "invalid job id")
     require(
         Path(git(root, "rev-parse", "--show-toplevel").decode().strip()) == root,
         "use Git root",
     )
-    context = root / ".context"
-    require(
-        context.is_dir() and not context.is_symlink(), "project AFS context required"
-    )
+    context = project_context(root)
     job = AgentJobQueue(context).get(job_id)
     claim = WorkClaimStore(context).get("agent_job", job_id)
     require(
@@ -250,6 +266,7 @@ def infer(body):
         profile["loaded"] or before["free_mib"] >= 11264, "insufficient free memory"
     )
     payload = {"model": PROFILE, "messages": [{"role": "user", "content": body}]}
+    start = time.monotonic()
     response = json.loads(
         remote(
             curl
@@ -258,6 +275,7 @@ def infer(body):
         ),
         object_pairs_hook=unique,
     )
+    request_seconds = round(time.monotonic() - start, 4)
     models = json.loads(remote(curl + "http://127.0.0.1:18767/api/v1/models"))["models"]
     keys = [
         m["key"]
@@ -276,6 +294,7 @@ def infer(body):
         before=before,
         after=gpu(),
         content=response["content"],
+        request_seconds=request_seconds,
         received=datetime.now(timezone.utc).isoformat(),
     )
 
@@ -283,7 +302,18 @@ def infer(body):
 def check(root, files, test, phase):
     """Run only the owner-selected pytest files with the installed AFS broker."""
     python = root / ".venv/bin/python"
+    if root == ORACLE:
+        python = Path.home() / "src/lab/afs-scawful/.venv/bin/python"
     require(python.is_file(), "need the project's pytest venv")
+    # A case-insensitive volume cannot collect Tests/ and tests/ as two paths.
+    directory = next(
+        (name.split("/")[0] for name in files if name.lower().startswith("tests/")),
+        "tests",
+    )
+    regression = directory + "/test_patch_regression.py"
+    if regression != REGRESSION:
+        files = dict(files)
+        files[regression] = files.pop(REGRESSION)
     with tempfile.TemporaryDirectory(prefix="afs-patch-") as td:
         base = Path(td).resolve()
         tree, scratch = base / "src", base / "tmp"
@@ -338,7 +368,7 @@ def check(root, files, test, phase):
             "--junitxml",
             str(xml),
             test,
-            REGRESSION,
+            regression,
         ]
         result = run_verification_execution(
             repo_root=tree,
@@ -375,7 +405,14 @@ def check(root, files, test, phase):
             "test inputs changed",
         )
         cases = list(ET.parse(xml).iter("testcase"))
-        names = [c.attrib["classname"] + "::" + c.attrib["name"] for c in cases]
+
+        def test_id(case):
+            module = case.attrib["classname"]
+            if module == regression[:-3].replace("/", "."):
+                module = REGRESSION[:-3].replace("/", ".")
+            return module + "::" + case.attrib["name"]
+
+        names = [test_id(c) for c in cases]
         require(
             cases
             and len(set(names)) == len(names)
@@ -388,19 +425,22 @@ def check(root, files, test, phase):
         failures = [
             name for name, c in zip(names, cases) if c.find("failure") is not None
         ]
-        native = test[:-3].replace("/", ".") + "::"
+        native = test[:-3].replace("/", ".")
         require(
-            any(name.startswith(native) for name in names),
+            any(name.startswith((native + "::", native + ".")) for name in names),
             "no tests from selected project file",
         )
-        require(
-            all(
-                "assert " in c.find("failure").attrib.get("message", "")
-                for c in cases
-                if c.find("failure") is not None
-            ),
-            "non-assertion failure",
-        )
+        # A broken candidate may raise instead of asserting. Preserve that
+        # result for review. Verification still requires zero failures.
+        if phase != "candidate":
+            require(
+                all(
+                    "assert " in c.find("failure").attrib.get("message", "")
+                    for c in cases
+                    if c.find("failure") is not None
+                ),
+                "non-assertion failure",
+            )
         return {
             **{
                 k: result[k]
@@ -412,15 +452,20 @@ def check(root, files, test, phase):
         }
 
 
+def is_test(path):
+    return "tests" in {p.lower() for p in Path(path).parts[:-1]} and Path(
+        path
+    ).name.startswith("test_")
+
+
 def snapshot(root, job, plan, regression):
     head = git(root, "rev-parse", "HEAD").decode().strip()
     test = plan["test"]
     paths = [job.scope, test, *plan["include"]]
     require(
-        test.startswith("tests/test_")
-        and not job.scope.startswith("tests/")
-        and len(set(paths)) == len(paths)
-        and REGRESSION not in paths,
+        is_test(test)
+        and "tests" not in {p.lower() for p in Path(job.scope).parts[:-1]}
+        and len({p.casefold() for p in [*paths, REGRESSION]}) == len(paths) + 1,
         "invalid test scope",
     )
     files = sources(root, paths, head)
@@ -430,6 +475,7 @@ def snapshot(root, job, plan, regression):
         job_id=job.id,
         agent=job.assigned_to,
         checkout=str(root),
+        context=str(project_context(root)),
         head=head,
         updated_at=job.updated_at,
         source=job.scope,
@@ -597,7 +643,7 @@ def verify(args, root, job, run):
     )
     publish(attempt / "verified.json", encode(receipt))
     if args.close:
-        context = root / ".context"
+        context = project_context(root)
         require(
             refresh(root, owner(root, job.id), run)[0] == manifest,
             "job changed before close",
@@ -615,8 +661,18 @@ def register_parsers(subparsers):
     )
     parser.set_defaults(func=run_command)
     parser.add_argument("--project", type=Path, default=Path.cwd())
-    parser.add_argument("--job", required=True)
+    parser.add_argument("--job", help="Required for prepare, propose and verify")
     phases = parser.add_subparsers(dest="phase", required=True)
+    scores = phases.add_parser(
+        "scorecard",
+        help="Check recorded AFS jobs offline and report first attempts and retries",
+    )
+    scores.add_argument(
+        "--cohort",
+        type=Path,
+        required=True,
+        help="JSON list of assignments with id, project, jobs",
+    )
     prep = phases.add_parser(
         "prepare", help="Reproduce owner-authored failures and inspect the exact prompt"
     )
@@ -664,6 +720,13 @@ def register_parsers(subparsers):
 def run_command(args):
     previous_mask = os.umask(0o077)
     try:
+        if args.phase == "scorecard":
+            from .patch_scorecard import scorecard
+
+            require(args.job is None, "supply a cohort instead of --job")
+            print(encode(scorecard(read(args.cohort))), end="")
+            return 0
+        require(args.job, "--job required")
         root = args.project.resolve(strict=True)
         job = owner(root, args.job)
         run = STATE / job.id
