@@ -20,13 +20,20 @@ TEAM_SCOPE = "python-engineering-team"
 
 
 def register_team(phases):
-    audit = phases.add_parser(
-        "team-exploration-audit",
-        help="Reproduce a matched Devstral navigation benchmark offline",
-    )
-    audit.add_argument("--cohort", type=Path, required=True)
-    audit.add_argument("--directory", type=Path, required=True)
-    audit.add_argument("--plan-sha256", required=True)
+    for name, help_text in (
+        (
+            "team-exploration-audit",
+            "Reproduce a matched Devstral navigation benchmark offline",
+        ),
+        (
+            "team-lead-audit",
+            "Replay preselected single-edit trials from two local coders offline",
+        ),
+    ):
+        audit = phases.add_parser(name, help=help_text)
+        audit.add_argument("--cohort", type=Path, required=True)
+        audit.add_argument("--directory", type=Path, required=True)
+        audit.add_argument("--plan-sha256", required=True)
     native = phases.add_parser(
         "team-cpp-prepare",
         help="Reserve a seeded qualification on isolated Yaze headers",
@@ -37,7 +44,9 @@ def register_team(phases):
         "team-utility-prepare",
         help="Test one real Yaze utility assignment on unmodified headers",
     )
-    utility.add_argument("--case", required=True, choices=["Y1", "Y2"])
+    utility.add_argument(
+        "--case", required=True, choices=["Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]
+    )
     utility.add_argument("--created-by", required=True)
     for phase in ("team-plan", "team-run"):
         batch = phases.add_parser(
@@ -67,6 +76,12 @@ def register_team(phases):
         choices=nav.EXPLORERS,
         help="Use the measured exploration view with protected retry feedback",
     )
+    for command in (prep, utility):
+        command.add_argument(
+            "--lead",
+            choices=s.SOLVERS,
+            help="Pin a lead coder and a separate recovery coder, with bounded second reads",
+        )
     for name in ("spec", "regression", "audit", "probe"):
         prep.add_argument("--" + name, type=Path, required=True)
     for phase in ("team-step", "team-close"):
@@ -147,10 +162,17 @@ class Team:
         self.attempts = []
         self.check = None
         self.review = None
-        self.protected = spec.get("protocol_team") == 4
+        self.provisional = []
+        self.guided = spec.get("protocol_team") in (6, 7)
+        self.protected = spec.get("protocol_team") in (4, 6)
         self.navigate = self.protected or spec.get("protocol_team") == 2
 
     def next(self):
+        if self.guided:
+            p.require(self.spec.get("lead") in s.SOLVERS, "missing lead")
+            return team_gate.next_assignment(
+                self.packet, self.receipts, self.spec["gate"], lead=self.spec["lead"]
+            )
         return team_gate.next_assignment(self.packet, self.receipts, self.spec["gate"])
 
     def record(self, name, value):
@@ -206,6 +228,28 @@ class Team:
     def symbol(self, key):
         path, name, _ = self.index()[key]
         return path + ":" + name
+
+    def reconsider(self, catalog, schema, evidence):
+        if len(self.calls) != 1 or len(self.selected) != 2:
+            return
+        self.provisional = list(self.selected)
+        prompt = nav.reconsider(catalog, self.selected, evidence)
+        raw = self.ask(prompt, schema)
+        try:
+            obj = s.decode(raw["content"])
+            ids = obj["read"]
+            allowed = schema["properties"]["read"]["items"]["enum"]
+            if (
+                raw["finish"] == "stop"
+                and set(obj) == {"read"}
+                and isinstance(ids, list)
+                and len(ids) == 2
+                and all(isinstance(k, str) and k in allowed for k in ids)
+                and ids[0] != ids[1]
+            ):
+                self.selected = ids
+        except (TypeError, ValueError, KeyError, RecursionError):
+            return
 
     def locate(self, recovery):
         funcs = self.index()
@@ -292,10 +336,13 @@ class Team:
                         "unavailable ID",
                     )
                 picked = s.selection(values, available, minimum=1 if recovery else 2)
-                self.selected = picked
-                return
             except (TypeError, ValueError, RecursionError):
                 continue
+            self.selected = picked
+            if self.guided and not recovery and not retry:
+                evidence = nav.second_read(funcs, picked, self.spec["prompt"])
+                self.reconsider(body, schema, evidence)
+            return
         self.selected = []
 
     def edit(self, key):
@@ -326,6 +373,14 @@ class Team:
             "Omit return, indentation and assignment. Use single quotes inside Python.\nVerifier: "
             + note
         )
+        if self.guided:
+            body = body.replace(
+                "No statements, helpers or imports.",
+                "No statements, new definitions or imports.",
+            )
+            hints = feedback.helper_hints(refs)
+            p.require(len(body) + len(hints) + 1 <= s.LIMIT, "hints exceed budget")
+            body += "\n" + hints
         schema = EDIT
         if self.navigate:
             links = nav.related(self.index(), key)
@@ -386,7 +441,11 @@ class Team:
         ) as error:
             if self.navigate:
                 event["hint"] = (
-                    feedback.rejection(error) if self.protected else nav.hint(error)
+                    feedback.rejection(
+                        error, name_helper=self.spec.get("name_helper", False)
+                    )
+                    if self.protected
+                    else nav.hint(error)
                 )
             return
         idx = str(len(self.calls))
@@ -437,7 +496,16 @@ class Team:
                     self.active,
                     self.spec["sources"],
                     [key],
-                    " " * (1300 if self.protected else (950 if self.navigate else 500)),
+                    " "
+                    * (
+                        2450
+                        if self.guided
+                        else 1300
+                        if self.protected
+                        else 950
+                        if self.navigate
+                        else 500
+                    ),
                     focus=True,
                 )
                 if self.navigate and not refs:
@@ -506,6 +574,8 @@ class Team:
             patch=patch,
             review=self.review,
         )
+        if self.guided and phase == "locate":
+            receipt["provisional"] = self.provisional
         self.receipts.append(receipt)
         next_stage, next_actor = self.next()
         if check:
@@ -671,8 +741,11 @@ def execute(args):
     from .repair_job import reserve
     from .team_review import probe_shape
 
-    if args.phase == "team-exploration-audit":
-        from .team_benchmark import audit
+    if args.phase in ("team-exploration-audit", "team-lead-audit"):
+        if args.phase == "team-lead-audit":
+            from .team_lead import audit
+        else:
+            from .team_benchmark import audit
 
         p.require(args.job is None, "supply a cohort")
         return audit(p.read(args.cohort), args.directory, args.plan_sha256)
@@ -686,7 +759,9 @@ def execute(args):
         from . import team_tasks
 
         p.require(args.job is None, "unexpected job")
-        return team_tasks.prepare(root, args.case, args.created_by)
+        return team_tasks.prepare(
+            root, args.case, args.created_by, lead=getattr(args, "lead", None)
+        )
     if args.phase == "team-cpp-prepare":
         from . import team_cpp
 
@@ -716,6 +791,17 @@ def execute(args):
                 "need a measured view and two symptoms",
             )
             extra.update(protocol_team=4, explorer=args.explorer)
+        if getattr(args, "lead", None):
+            p.require(
+                extra["feedback"] and args.lead in s.SOLVERS,
+                "two symptoms and a valid lead required",
+            )
+            extra.update(
+                protocol_team=6,
+                name_helper=True,
+                lead=args.lead,
+                explorer=extra.get("explorer", "signatures"),
+            )
         return s.prepare(
             args,
             root,
@@ -735,6 +821,11 @@ def execute(args):
         p.require(stage == "close", "incomplete handoff")
         check()
         suite = getattr(args, "boundary", None)
+        if team.spec.get("protocol_team") == 6:
+            p.require(
+                suite is not None,
+                "guided Python runs require independent boundary tests",
+            )
         boundary = boundary_review(team, tests=suite.read_text()) if suite else None
         return finish(team, outcome(team, args.hold.strip(), boundary))
     p.require(

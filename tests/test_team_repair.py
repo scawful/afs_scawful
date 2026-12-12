@@ -87,7 +87,7 @@ def test_preservation():
 
 
 @pytest.fixture
-def prepared(gate, tmp_path, monkeypatch):
+def prepared(gate, tmp_path, monkeypatch, request):
     root = tmp_path.resolve() / "project"
     (root / ".context/items").mkdir(parents=True)
     for name, source in FILES.items():
@@ -143,6 +143,14 @@ def prepared(gate, tmp_path, monkeypatch):
             )
         )
     )
+    if hasattr(request, "param"):
+        args.lead = request.param
+        doc = p.read(args.spec)
+        doc["feedback"] = {
+            "test_left_counter": "Left count is incorrect.",
+            "test_right_counter": "Right count is incorrect.",
+        }
+        args.spec.write_text(p.encode(doc))
     args.regression.write_text(REGRESSION)
     args.audit.write_text(
         "from c import preserve\ndef test_private(): assert preserve() == 7\n"
@@ -367,3 +375,206 @@ def test_cohort_plan_resume_and_stop_before_close(prepared, scripted, tmp_path, 
     assert (
         p.owner(prepared.project, prepared.job, agent=t.TEAM_AGENT).status == "running"
     )
+
+
+@pytest.mark.parametrize("prepared", ["devstral"], indirect=True)
+def test_guided_reselection_and_required_owner_checks(prepared, monkeypatch):
+    from afs_scawful import team_scorecard as card
+
+    args = prepared
+    run = p.STATE / args.job
+    replies = iter(
+        [
+            ("devstral", {"read": ["1", "3"]}),
+            ("devstral", {"read": ["2", "1"]}),
+            ("devstral", {"edits": [{"id": "E1", "expression": "2"}]}),
+            ("devstral", {"edits": [{"id": "E1", "expression": "1"}]}),
+            ("granite", {"inputs": [1, 2, 3, 4, 5, 6, 7]}),
+        ]
+    )
+
+    def send(profile, body, job, check, *, schema, agent):
+        expected, reply = next(replies)
+        assert profile == expected and len(body) <= s.LIMIT
+        assert "test_private" not in body and "test_left_counter" not in body
+        if reply.get("read") == ["2", "1"]:
+            assert "First choice: 1, 3" in body and "ID 2 second" in body
+        if "edits" in reply:
+            assert "New calls are restricted" in body and "isinstance" in body
+        gpu = dict(temp_c=38, cap_w=400)
+        return dict(
+            profile=profile,
+            model=s.MODELS[profile],
+            host="medical-mechanica",
+            finish="stop",
+            activated=False,
+            request=p.sha(p.encode(s.request(profile, body, schema))),
+            before=gpu,
+            after=gpu,
+            content=json.dumps(reply),
+            seconds=1,
+        )
+
+    monkeypatch.setattr(s, "send", send)
+    for phase in ("locate", "repair", "review"):
+        args.stage = phase
+        args.after_sha256 = t.execute(args)["digest"]
+    assert p.read(run / "locate/receipt.json")["provisional"] == ["1", "3"]
+    args.phase = "team-close"
+    with pytest.raises(ValueError, match="independent boundary"):
+        t.execute(args)
+    args.boundary = run.parent / "heldout.py"
+    args.boundary.write_text(
+        "from a import first\nfrom b import second\ndef test_sum(): assert first()+second()==3\n"
+    )
+    assert t.execute(args)["status"] == "verified"
+    cohort = [dict(id="A1", project=str(args.project), team=args.job)]
+    score = card.scorecard(cohort)
+    assert score["rows"][0]["reselected"]
+    assert score["totals"]["by_lead"] == dict(
+        devstral=dict(assignments=1, initial=2, recovery=0, verified=1)
+    )
+    prompt = run / "locate/prompt-2.txt"
+    prompt.write_text("forged")
+    with pytest.raises(ValueError, match="changed team artifact"):
+        card.scorecard(cohort)
+
+
+def test_devstral_gate_enforces_role_switch_and_protected_bits(gate):
+    packet = p.sha("lead")
+
+    def chain(*receipts):
+        return team_gate.next_assignment(packet, receipts, gate, lead="devstral")
+
+    locate = dict(
+        parent=packet,
+        stage="locate",
+        actor="devstral",
+        calls=[{}, {}],
+        before=3,
+        after=3,
+    )
+    repair = dict(
+        parent=p.sha(p.encode(locate)),
+        stage="repair",
+        actor="devstral",
+        calls=[{}],
+        before=3,
+        after=1,
+    )
+    recover = dict(
+        parent=p.sha(p.encode(repair)),
+        stage="recover",
+        actor="gemma12",
+        calls=[{}],
+        before=1,
+        after=0,
+    )
+    assert chain(locate) == ("repair", "devstral")
+    assert chain(locate, repair) == ("recover", "gemma12")
+    assert chain(locate, repair, recover) == ("review", "granite")
+    for bad in [
+        dict(recover, actor="devstral"),
+        dict(recover, after=2),
+        dict(recover, calls=[{}] * 5),
+    ]:
+        with pytest.raises(ValueError):
+            chain(locate, repair, bad)
+    for lead in ("granite", "", "devstral\n"):
+        with pytest.raises(ValueError, match="invalid team lead"):
+            team_gate.next_assignment(packet, [], gate, lead=lead)
+    with pytest.raises(ValueError, match="invalid team lead"):
+        team_gate.next_assignment(
+            packet, [], dict(gate, source=team_gate._LEGACY), lead="devstral"
+        )
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        dict(read=["2", "2"]),
+        dict(read=[2, "3"]),
+        dict(read=["1", "7"]),
+        dict(read=None),
+        dict(read=["2", "3"], extra=True),
+    ],
+)
+def test_invalid_reselection_preserves_original(second):
+    team = t.Team(None, None, None, "pin", dict(protocol_team=6), {}, dict(failed=[]))
+    team.calls = [{}]
+    team.selected = ["1", "2"]
+    team.ask = lambda *a: dict(content=json.dumps(second), finish="stop")
+    schema = t.fields(read=dict(type="array", items=dict(enum=["1", "2", "3"])))
+    team.reconsider("menu", schema, "evidence")
+    assert team.selected == ["1", "2"]
+
+
+def test_helper_hints_match_guard_without_argument_values():
+    import ast
+    from afs_scawful import team_feedback
+
+    node = ast.parse("db.resolve('secret value')", mode="eval").body
+    hints = team_feedback.helper_hints({"E1": s.Site("x.py", "f", node, "value")})
+    assert "E1 preserve: .resolve" in hints and "secret value" not in hints
+    allowed, methods = s.permitted_calls()
+    assert "lower" in methods and "resolve" not in methods and "eval" not in allowed
+    assert set(hints.split("Functions: ")[1].split(".")[0].split()) == allowed
+    assert set(hints.split("existing values: ")[1].split(".")[0].split()) == methods
+    with pytest.raises(ValueError, match="new helper call"):
+        s.guard(node, ast.parse("db.resolve('other')", mode="eval").body)
+
+
+@pytest.mark.parametrize("trap,drift", [(False, False), (True, False), (False, True)])
+def test_review_detects_new_native_failure_without_weakening_replay(trap, drift):
+    from types import SimpleNamespace
+    from afs_scawful.team_cpp import NativeTeam
+
+    def result(names, probes):
+        return dict(
+            names=["a", "b"],
+            failed=names,
+            probes=probes,
+            status="failed" if names else "passed",
+            returncode=int(bool(names)),
+        )
+
+    baseline = result(["a", "b"], [])
+    team = NativeTeam(
+        None,
+        None,
+        None,
+        "pin",
+        dict(protocol_team=7, exercise="Y3", lead="devstral", prompt="test"),
+        {},
+        baseline,
+        {},
+        None,
+    )
+    team.backend = SimpleNamespace(
+        CASES={"Y3": dict(domain="counts", minimum=0, maximum=8)}
+    )
+    team.active = team.original.copy()
+    team.failed = []
+    team.ask = lambda *_: dict(finish="stop", content='{"inputs":[0,1,2,3,4,5,6]}')
+    team.record = lambda *_: "digest"
+    team.proofs = {}
+    team.proof = lambda name, compute: compute()
+
+    def verify(files, values):
+        if files is team.original:
+            return baseline
+        if not values:
+            return result(["b"] if drift else [], [])
+        if trap:
+            raise ValueError("invalid expression")
+        return result(["a"], [5])
+
+    team.verify = verify
+    if drift:
+        with pytest.raises(ValueError, match="verification drift"):
+            team.audit()
+    else:
+        review = team.audit()
+        assert review["status"] == "regression"
+        assert bool(review.get("invalid_on_review")) == trap
+        assert review["probe_mismatches"] == ([] if trap else [5])

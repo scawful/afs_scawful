@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 
 from . import (
@@ -24,7 +25,12 @@ _ERRORS = {
 }
 
 
-def rejection(error):
+def rejection(error, *, name_helper=False):
+    if name_helper and isinstance(error, s.UnsupportedCall) and error.name:
+        return (
+            f"New helper call blocked: {error.name}. Do not retry that call. "
+            "Use a permitted operation on existing values, or keep the original call unchanged."
+        )
     if isinstance(error, SyntaxError):
         return nav.hint(error)
     return {
@@ -65,3 +71,33 @@ def guard_candidate(team, candidate, index):
     if controls["values"] != seed["values"]:
         return "A valid input produced a different result. Narrow the change to the reported boundary."
     return ""
+
+
+def helper_hints(refs):
+    """Describe the same guard that will validate these expression replacements."""
+    allowed, methods = s.permitted_calls()
+    keep = {}
+    for key, ref in refs.items():
+        names = set()
+        for node in ast.walk(ref.node):
+            if isinstance(node, ast.Call):
+                target = node.func
+                if isinstance(target, ast.Name) and target.id not in allowed:
+                    names.add(target.id)
+                if isinstance(target, ast.Attribute) and target.attr not in methods:
+                    names.add("." + target.attr)
+        if names:
+            keep[key] = ",".join(sorted(names))
+    text = (
+        "New calls are restricted. Functions: "
+        + " ".join(sorted(allowed))
+        + ". Methods on existing values: "
+        + " ".join(sorted(methods))
+        + ". Use only available names. Keep other calls unchanged at their original site."
+    )
+    # Never interpolate argument values, raw errors or hidden tests here.
+    for key, names in keep.items():
+        line = f" {key} preserve: {names}."
+        if len(text) + len(line) <= 1080:
+            text += line
+    return text

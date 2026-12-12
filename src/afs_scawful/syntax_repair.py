@@ -378,7 +378,28 @@ def selection(values, funcs, *, minimum=2):
     return picked
 
 
-def guard(old, new):
+class UnsupportedCall(ValueError):
+    """Keep old failure text stable and expose only a bounded identifier."""
+
+    def __init__(self, target):
+        super().__init__("new helper call")
+        if isinstance(target, ast.Name):
+            name = target.id
+        elif isinstance(target, ast.Attribute):
+            name = target.attr
+        else:
+            name = ""
+        self.name = (
+            name
+            if name.isascii()
+            and len(name) <= 48
+            and name.isidentifier()
+            and not name.startswith("__")
+            else ""
+        )
+
+
+def permitted_calls():
     allowed = patch_retry._FUNCTIONS | {
         "isinstance",
         "iter",
@@ -399,6 +420,11 @@ def guard(old, new):
         "is_file",
         "is_dir",
     }
+    return allowed, methods
+
+
+def guard(old, new):
+    allowed, methods = permitted_calls()
     prior = Counter(ast.dump(n) for n in ast.walk(old) if isinstance(n, ast.Call))
     safe_path = any(
         isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "Path"
@@ -446,14 +472,13 @@ def guard(old, new):
                 prior[sig] -= 1
                 continue
             target = n.func
-            p.require(
-                (
-                    isinstance(target, ast.Name)
-                    and (target.id in allowed or (target.id == "Path" and safe_path))
-                )
-                or (isinstance(target, ast.Attribute) and target.attr in methods),
-                "new helper call",
-            )
+            if not (
+                isinstance(target, ast.Name)
+                and (target.id in allowed or (target.id == "Path" and safe_path))
+                or isinstance(target, ast.Attribute)
+                and target.attr in methods
+            ):
+                raise UnsupportedCall(target)
 
 
 def replace(source, site, text):

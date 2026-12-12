@@ -18,14 +18,17 @@ struct Assignment {
   int max_calls;
 };
 
-Assignment GetAssignment(Stage stage) {
+enum class RepairLead { kGemma, kDevstral };
+
+Assignment GetAssignment(Stage stage, RepairLead lead) {
+  const bool devstral_first = lead == RepairLead::kDevstral;
   switch (stage) {
     case Stage::kLocate:
       return {"locate", "devstral", 2};
     case Stage::kRepair:
-      return {"repair", "gemma12", 4};
+      return {"repair", devstral_first ? "devstral" : "gemma12", 4};
     case Stage::kRecover:
-      return {"recover", "devstral", 4};
+      return {"recover", devstral_first ? "gemma12" : "devstral", 4};
     case Stage::kReview:
       return {"review", "granite", 2};
     case Stage::kClose:
@@ -62,10 +65,10 @@ bool ParseReceipt(const std::string& line, Receipt* receipt) {
 // would allow a broken edit to exchange a fixed behavior for a regression.
 class HandoffChain {
  public:
-  explicit HandoffChain(const std::string& packet)
-      : tip_(packet), visited_{packet} {}
+  HandoffChain(const std::string& packet, RepairLead lead)
+      : lead_(lead), tip_(packet), visited_{packet} {}
 
-  Assignment NextAssignment() const { return GetAssignment(stage_); }
+  Assignment NextAssignment() const { return GetAssignment(stage_, lead_); }
 
   bool Append(const Receipt& receipt) {
     const Assignment expected = NextAssignment();
@@ -105,6 +108,7 @@ class HandoffChain {
   }
 
  private:
+  const RepairLead lead_;
   Stage stage_ = Stage::kLocate;
   int failures_ = 3;
   std::string tip_;
@@ -118,7 +122,12 @@ int CheckHandoffs(std::istream& input, std::ostream& output) {
   if (!std::getline(input, line) || !IsDigest(line)) {
     return 1;
   }
-  HandoffChain chain(line);
+  const std::string packet = line;
+  if (!std::getline(input, line) || (line != "devstral" && line != "gemma12")) {
+    return 1;
+  }
+  HandoffChain chain(
+      packet, line == "devstral" ? RepairLead::kDevstral : RepairLead::kGemma);
   while (std::getline(input, line)) {
     Receipt receipt;
     if (line.size() > 192 || !ParseReceipt(line, &receipt) ||
@@ -135,6 +144,4 @@ int CheckHandoffs(std::istream& input, std::ostream& output) {
 }
 }  // namespace afs::team
 
-int main() {
-  return afs::team::CheckHandoffs(std::cin, std::cout);
-}
+int main() { return afs::team::CheckHandoffs(std::cin, std::cout); }

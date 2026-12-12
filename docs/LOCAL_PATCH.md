@@ -411,3 +411,61 @@ Review the two original failures and four passing controls per job. Put each ret
 The Mac checks Yaze, ImGui and formatting pins, extracts source spans using Clang with a scratch CMake compilation database, and limits changes to integer expressions over the original locals. The scratch driver uses Yaze formatting and links the local ARM GoogleTest libraries. Y1 checks integer positions from −65,535 to 65,535 across multiple grid sizes, including exact multiples and disabled grids. Y2 checks ordinary counts, multiple column widths, the 256 largest signed counts and review inputs. The original overflow is made reproducible with wrapping arithmetic only while a known broken row expression remains. Every unchanged broken expression must still fail. All candidates eligible to pass use strict undefined-behavior traps without wrapping. The compiled test executable runs inside the macOS sandbox.
 
 Preserve the reviewed Git objects, local job evidence, verifier source revision and installed native handoff checker. Replay never runs a submitted edit. These checks cover the selected utility contracts only. The editor owner still controls source integration, UI testing and acceptance.
+
+## 12. Choose the lead coder and review the second read
+
+Run `team-build` once for this checker revision, using the launcher and the personal extension settings in sections 1 and 8. Keep the prior checker for replay. The original team order is still available for older packets. New jobs can pin the lead with `--lead devstral` or `--lead gemma12`. Devstral locates the source in both configurations. The chosen lead attempts the first edits. If any failures remain, the other coder gets the protected candidate and a separate recovery budget. Granite proposes review inputs and the project owner controls closure. The native checker validates the recorded actors, stage transitions, parent hashes, budgets and remaining failure bits at every handoff.
+
+### Guided Python jobs
+
+Reserve an assignment as in section 8. Include exactly two plain symptoms as described in section 10.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-prepare \
+  --spec "$SPEC" --regression "$REGRESSION" --audit "$AUDIT" --probe "$PROBE" \
+  --lead devstral --explorer signatures
+```
+
+The first read shows signatures by default. A valid first pair earns a second look within the two-call location budget. The second prompt includes expressions from the selected functions and a bounded set of related symbols, including direct callers and similarly named functions. It uses only the approved sources. The full index stays selectable. A malformed second reply leaves the first choice intact. If the initial reply is invalid, the second call goes to retrying selection. Look at `provisional`, `second_read`, `reselected` and the actual selected symbols in the scorecard. A different selection does not establish a better selection.
+
+The edit prompt derives permitted calls from the syntax checker and identifies existing calls to keep intact. The grammar and sandbox remain unchanged. New prepared jobs also pin whether a rejected call can be identified by a bounded name in retry feedback. Arguments, expressions supplied by the model, exception text and private tests are excluded from that rejection message. Old jobs retain their original prompts.
+
+Protocol 6 requires a separate boundary suite at closure. Write the tests independently and keep them outside the checkout. The baseline must fail at least one. Inspect the model diff and the original callers first.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-close \
+  --packet-sha256 "$PACKET" --after-sha256 "$REVIEW" --boundary "$BOUNDARIES"
+```
+
+### Guided Yaze jobs
+
+Protocol 7 uses the selected native source backend. Y1 and Y2 still use the section 11 headers. Y3 through Y6 default to Devstral leading. They compile exact function definitions and their required constants from approved tracked files with Clang C++20 and local GoogleTest. Each job starts with two failures and six passing controls. The verifier permits a replacement only within a reviewed expression span and checks every other byte. It formats the test driver with Yaze's configuration. Review the proposed source diff for readability separately.
+
+| Case | Utility behavior | Independent check |
+|---|---|---|
+| Y3 | Frame and scratch-page stepping | Compare clamped indices with a wider sum, including both signed limits and empty counts. |
+| Y4 | Room and graphics storage overlap | Compare half-open byte ranges with intersection length, including empty and adjacent ranges. |
+| Y5 | Bank 00 pattern words and expanded entity addresses | Check word alignment, full extent, excluded banks, 24-bit width and overflow. |
+| Y6 | Dungeon spritesets and header destinations | Check the inclusive set range and exact destination reconstruction on the source page. |
+
+```sh
+quiet-build -- "$AFS" local-patch --project "$YAZE" team-utility-prepare \
+  --case Y4 --lead devstral --created-by "$USER"
+```
+
+Use section 8 for planning, running and reviewing the cohort. Capture the expected plan digest separately before dispatch. Keep the four project revisions stable during the run. If a revision changes, compare the exact blobs and prepare a fresh job where needed. Keep the original receipts. Never remove an uncertain dispatch marker to repeat a request.
+
+Only Y3 permits deterministic signed wrap while one of the original failing sums remains. A complete change must pass strict undefined-behavior traps. If a new held-out input exposes a failure, AFS checks the original test domain again. A counterexample on the new input is a regression. A changed original result stops verification. No utility result substitutes for an editor build or visible interaction.
+
+### Compare the coders independently of navigation
+
+Use a separate closed cohort from protocols 4 and 5. Preselect two distinct functions per assignment, keep the answer private and hash the complete plan outside the output folder before inference. Compare one independent edit per function using identical guided prompts, schemas, source and generation budgets. Include a Devstral Python control with the original hint policy. Start each attempt from the unmodified source. Score removed failures as distinct checks. Two successful isolated edits need their own combined verification before integration.
+
+The offline audit expects the frozen plan, per-trial dispatch pins, raw replies, check receipts, decisions and results. It reconstructs each prompt, guarded edit and outcome, rejects duplicate or missing arms and compares the full recomputed totals. It makes no inference request.
+
+```sh
+"$AFS" local-patch team-lead-audit --cohort "$CLOSED_COHORT" \
+  --directory "$TRIALS" --plan-sha256 "$TRIALS_PLAN_SHA"
+```
+
+Use the separate fresh cohort to evaluate autonomous location, repair, recovery and final review. A verified result always leaves the original project unchanged until its owner lands it.

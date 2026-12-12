@@ -52,7 +52,7 @@ def restore(entry):
     manifest = p.read(run / "manifest.json")
     spec = manifest["spec"]
     packet = p.sha(p.encode(manifest))
-    if spec.get("protocol_team") in (3, 5):
+    if spec.get("protocol_team") in (3, 5, 7):
         from . import team_cpp
 
         p.require(
@@ -85,7 +85,7 @@ def restore(entry):
         and manifest["context"] == str(ctx)
         and spec["root"] == str(root)
         and re.fullmatch(r"[0-9a-f]{40,64}", spec["head"])
-        and spec["protocol_team"] in (1, 2, 4)
+        and spec["protocol_team"] in (1, 2, 4, 6)
         and manifest["models"] == s.MODELS,
         "team job or manifest drift",
     )
@@ -113,6 +113,8 @@ def restore(entry):
     )
     team = Team(root, job, run, packet, spec, files, base)
     p.require(team.replay() == "close", "unreviewed team job")
+    if spec["protocol_team"] == 6:
+        p.require("boundary" in final, "missing guided boundary")
     boundary = (
         boundary_review(team, receipt=final["boundary"])
         if "boundary" in final
@@ -146,13 +148,21 @@ def assignment(entry):
             digest=p.sha(p.encode(receipt)),
         )
     detail = {}
-    if team.spec["protocol_team"] in (4, 5):
+    if team.spec["protocol_team"] in (4, 5, 6, 7):
         detail = dict(
-            language="Python" if team.spec["protocol_team"] == 4 else "C++",
+            language="Python" if team.spec["protocol_team"] in (4, 6) else "C++",
             explorer=team.spec.get("explorer", "clang"),
             protected_rollbacks=sum(
                 bool(a.get("protected_failure")) for a in team.attempts
             ),
+        )
+    if team.guided:
+        detail["lead"] = team.spec["lead"]
+        initial = team.receipts[0]["provisional"]
+        detail["second_read"] = bool(initial)
+        detail["provisional"] = [team.symbol(k) for k in initial]
+        detail["reselected"] = bool(
+            initial and set(initial) != set(team.receipts[0]["selection"])
         )
     return dict(
         **detail,
@@ -228,6 +238,19 @@ def scorecard(cohort):
                 complete=sum(row["complete"] for row in part),
                 verified=sum(row["status"] == "verified" for row in part),
             )
+    if all("lead" in row for row in rows):
+        totals["by_lead"] = {}
+        for lead in s.SOLVERS:
+            group = [r for r in rows if r["lead"] == lead]
+            if group:
+                totals["by_lead"][lead] = dict(
+                    assignments=len(group),
+                    initial=sum(r["stages"]["repair"]["repaired"] for r in group),
+                    recovery=sum(
+                        r["stages"].get("recover", {}).get("repaired", 0) for r in group
+                    ),
+                    verified=sum(r["status"] == "verified" for r in group),
+                )
     by_actor = {
         actor: {
             k: sum(stage[k] for stage in stages if stage["actor"] == actor)
@@ -251,7 +274,7 @@ def boundary_review(team, *, tests=None, receipt=None):
     from .team_repair import check_result
 
     p.require(
-        team.spec["protocol_team"] in (2, 4),
+        team.spec["protocol_team"] in (2, 4, 6),
         "boundary checks require a Python navigation job",
     )
     path = team.run / "boundary.json"

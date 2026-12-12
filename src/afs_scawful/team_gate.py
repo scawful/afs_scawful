@@ -78,10 +78,20 @@ def _installed(dest):
     return info
 
 
-def next_assignment(packet, receipts, pin):
-    dest = directory()
+# Only the original pinned checker can replay pre-role packets. Never use a
+# path supplied by a receipt, or pass a role change to an old checker.
+_LEGACY = "91bc27f7dbc965f697624343bb599650e916cb8d837b19ea846ad9ae0660ed6a"
+
+
+def next_assignment(packet, receipts, pin, *, lead=None):
+    legacy = pin.get("source") == _LEGACY
+    p.require(
+        lead is None or (not legacy and lead in ("devstral", "gemma12")),
+        "invalid team lead",
+    )
+    dest = TOOLS / _LEGACY if legacy else directory()
     p.require(_installed(dest) == pin, "wrong native gate")
-    lines = [packet]
+    lines = [packet] if legacy else [packet, lead or "gemma12"]
     for r in receipts:
         lines.append(
             " ".join(
