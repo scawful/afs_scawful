@@ -388,6 +388,9 @@ class Handler(BaseHTTPRequestHandler):
             )
             if structured:
                 request["tools"] = tools
+            elif key == "granite" and not vision:
+                # With reasoning on, Granite can exhaust all 1536 tokens before any visible text.
+                request["reasoning_effort"] = "none"
             output = api("v1/chat/completions", request)
             answer = output["choices"][0]["message"]
             if structured:

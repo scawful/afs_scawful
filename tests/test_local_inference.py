@@ -222,3 +222,48 @@ def test_loaded_request_reads_catalog_once(monkeypatch, endpoint):
     chat.Handler.do_POST(req)
     assert replies == [200]
     assert calls == ["api/v1/models", "v1/chat/completions"]
+
+
+@pytest.mark.parametrize("profile,endpoint,visible,status", [
+    ("granite", "chat", "ok", 200),
+    ("granite", "chat", "", 502),
+    ("granite", "tool-chat", "ok", 200),
+    ("devstral", "chat", "ok", 200),
+])
+def test_granite_text_budget(monkeypatch, profile, endpoint, visible, status):
+    import io
+    from email.message import Message
+
+    def backend(path, payload=None):
+        if path == "api/v1/models":
+            return {"models": [{
+                "key": chat.PROFILES[profile][2],
+                "capabilities": {"trained_for_tool_use": True},
+                "loaded_instances": [{"id": "afs-" + profile}],
+            }]}
+        assert path == "v1/chat/completions"
+        assert payload["model"] == "afs-" + profile
+        assert payload["max_tokens"] == 1536
+        if profile == "granite" and endpoint == "chat":
+            assert payload.get("reasoning_effort") == "none"
+        else:
+            assert "reasoning_effort" not in payload
+        return {"choices": [{"message": {"content": visible, "reasoning_content": "internal"}}]}
+
+    monkeypatch.setattr(chat, "api", backend)
+    monkeypatch.setattr(chat, "validate_tools", lambda _: (profile, [], []))
+    payload = json.dumps({"model": profile, "messages": [{"role": "user", "content": "ping"}]}).encode()
+    headers = Message()
+    headers["Content-Type"] = "application/json"
+    headers["Content-Length"] = str(len(payload))
+    headers["X-AFS-Chat"] = headers["X-Relay-Tools"] = "1"
+    replies = []
+    req = SimpleNamespace(
+        headers=headers, allowed=lambda: True, path="/" + endpoint,
+        server=SimpleNamespace(server_address=("127.0.0.1", chat.PORT)),
+        rfile=io.BytesIO(payload), reply=lambda code, data: replies.append((code, data)),
+    )
+    chat.Handler.do_POST(req)
+    assert [code for code, data in replies] == [status]
+    if endpoint == "chat":
+        assert "internal" not in str(replies)
