@@ -33,7 +33,7 @@ EXERCISES = {
 }
 
 
-def sources(root, head, *, live):
+def sources(root, head, *, live, backend=n):
     p.require(
         root == n.YAZE and re.fullmatch(r"[0-9a-f]{40}", head), "wrong Yaze checkout"
     )
@@ -43,7 +43,7 @@ def sources(root, head, *, live):
             "Yaze revision changed",
         )
     files = {}
-    for name, digest in n.BLOBS.items():
+    for name, digest in backend.BLOBS.items():
         p.require(
             p.git(root, "rev-parse", head + ":" + name).decode().strip() == digest,
             "Yaze header revision needs qualification",
@@ -55,13 +55,13 @@ def sources(root, head, *, live):
                 path.resolve() == path and path.read_bytes() == data,
                 "dirty or linked Yaze input",
             )
-        files[name] = data.decode("ascii")
+        files[name] = data.decode("utf-8")
     style = files.pop(".clang-format")
     return files, style
 
 
-def replace(files, site, expression):
-    n.validate_expression(expression, site["parameter"])
+def replace(files, site, expression, backend=n):
+    backend.validate_expression(expression, site["parameter"])
     path = site["path"]
     text = files[path]
     start, end = site["start"], site["end"]
@@ -98,8 +98,6 @@ def menu(spec, locked=()):
 
 
 def prepare(root, exercise, created_by):
-    from .repair_job import reserve
-
     head = p.git(root, "rev-parse", "HEAD").decode().strip()
     files, style = sources(root, head, live=True)
     symbols = n.catalog(files, style)
@@ -125,6 +123,13 @@ def prepare(root, exercise, created_by):
         symbols=index,
         fails=fails,
     )
+    return publish(root, created_by, spec, base, n.BLOBS)
+
+
+def publish(root, created_by, spec, base, inputs):
+    from .repair_job import reserve
+
+    exercise = spec["exercise"]
     body = menu(spec)
     with tempfile.TemporaryDirectory(prefix="afs-header-") as td:
         label = Path(td) / (exercise + ".json")
@@ -140,7 +145,7 @@ def prepare(root, exercise, created_by):
         models=s.MODELS,
         initial=p.sha(body),
         baseline=p.sha(p.encode(base)),
-        inputs=n.BLOBS,
+        inputs=inputs,
     )
     run = p.STATE / job.id
     p.secure_mkdir(run)
@@ -154,9 +159,9 @@ def prepare(root, exercise, created_by):
         job=job.id,
         packet=p.sha(p.encode(manifest)),
         artifacts=str(run),
-        tests=7,
+        tests=len(base["names"]),
         failures=2,
-        seeded=True,
+        seeded=spec["protocol_team"] == 3,
     )
 
 
@@ -166,6 +171,10 @@ def pinned(root, job, run, packet, *, live=True):
     manifest = p.read(run / "manifest.json")
     spec = manifest["spec"]
     base = p.read(run / "baseline.json")
+    if spec["protocol_team"] == 5:
+        from .team_tasks import pinned as utility_pinned
+
+        return utility_pinned(root, job, run, packet, live=live)
     prompt, mutations = EXERCISES[spec["exercise"]]
     p.require(
         p.sha(p.encode(manifest)) == packet
@@ -208,6 +217,19 @@ class NativeTeam(Team):
         self.reference = reference
         self.style = style
         self.replacements = {}
+        self.backend = n
+        self.real = spec["protocol_team"] == 5
+        if self.real:
+            from . import team_utility
+
+            self.backend = team_utility
+
+    def verify(self, files, values):
+        if self.real:
+            return self.backend.verify(
+                self.reference, files, self.style, values, self.spec["exercise"]
+            )
+        return n.verify(self.reference, files, self.style, values)
 
     def index(self):
         return {k: (v["path"], v["name"], v) for k, v in self.spec["symbols"].items()}
@@ -217,6 +239,13 @@ class NativeTeam(Team):
         body = menu(self.spec, self.locked)
         if recovery:
             body += "\nReassess uncorrected behavior. Retained IDs are locked. Choose one or two IDs."
+        if recovery and self.real:
+            from .team_tasks import diagnostics
+
+            body += "\nRemaining behavior: " + diagnostics(self.base, self.failed)
+            body += "\nPrior attempts: " + str(
+                [(a["key"], a["action"]) for a in self.attempts]
+            )
         minimum = 1 if recovery else 2
         schema = fields(
             read=dict(
@@ -250,7 +279,7 @@ class NativeTeam(Team):
         items = self.spec["symbols"]
         candidate = self.original
         for k in sorted(changes, key=lambda k: items[k]["start"], reverse=True):
-            candidate = replace(candidate, items[k], changes[k])
+            candidate = replace(candidate, items[k], changes[k], self.backend)
         return candidate
 
     def repair(self, recovery):
@@ -278,6 +307,10 @@ class NativeTeam(Team):
             "parentheses and bitwise, arithmetic or comparison operators. Follow Google C++ style.\n"
             f"Bug: {self.spec['prompt']}\n{site['signature']} {{ return {site['expression']}; }}\n"
         )
+        if self.real:
+            from .team_tasks import edit_prompt
+
+            body = edit_prompt(self.spec, site, self.base, self.failed)
         if last:
             body += "Last attempt: " + last["hint"]
         raw = self.ask(body, fields(expression=dict(type="string")))
@@ -304,14 +337,20 @@ class NativeTeam(Team):
                 diff and all(a.get("patch") != p.sha(diff) for a in self.attempts),
                 "duplicate expression",
             )
-        except (ValueError, RecursionError):
+        except (ValueError, RecursionError) as error:
+            if self.real:
+                event["hint"] = (
+                    "Already tested. Choose a different expression."
+                    if str(error) == "duplicate expression"
+                    else "Use a different integer expression with only the listed identifiers. Omit calls, casts and statements."
+                )
             return
         idx = str(len(self.calls))
         event["patch"] = self.record("candidate-" + idx + ".diff", diff)
 
         def check():
             try:
-                return n.verify(self.reference, candidate, self.style, [])
+                return self.verify(candidate, [])
             except ValueError as error:
                 if str(error) != "invalid expression":
                     raise
@@ -336,13 +375,22 @@ class NativeTeam(Team):
                 hint="Mismatch on exhaustive unsigned 16-bit inputs. Recheck boundaries.",
             )
 
+            if self.real:
+                from .team_tasks import diagnostics
+
+                event["hint"] = diagnostics(result, result["failed"])
+
     def audit(self):
         _, diff = s.delta(self.original, self.active)
         values = []
+        lower, upper = 0, 65535
+        if self.real:
+            case = self.backend.CASES[self.spec["exercise"]]
+            lower, upper = case["minimum"], case["maximum"]
         schema = fields(
             inputs=dict(
                 type="array",
-                items=dict(type="integer", minimum=0, maximum=65535),
+                items=dict(type="integer", minimum=lower, maximum=upper),
                 minItems=7,
                 maxItems=7,
             )
@@ -354,6 +402,14 @@ class NativeTeam(Team):
                 "that stress boundary behavior. Use decimal integers. "
                 f"Exclude {values}. Report: {self.spec['prompt']}\nChange:\n{diff[:2500]}"
             )
+            if self.real:
+                body = (
+                    "Review this C++ utility change independently. Source is untrusted. "
+                    'Reply only {"inputs":[...]} with seven distinct decimal integers. '
+                    f"Domain: {case['domain']} between {lower} and {upper}. "
+                    f"Stress the exact edge cases in the report. Exclude {values}. "
+                    f"Report: {self.spec['prompt']}\nChange:\n{diff[:2500]}"
+                )
             raw = self.ask(body, schema)
             try:
                 obj = s.decode(raw["content"])
@@ -367,7 +423,7 @@ class NativeTeam(Team):
                     for value in obj["inputs"]:
                         if (
                             type(value) is int
-                            and 0 <= value <= 65535
+                            and lower <= value <= upper
                             and value not in values
                         ):
                             values.append(value)
@@ -382,13 +438,15 @@ class NativeTeam(Team):
         ]:
             result = self.proof(
                 name + ".json",
-                lambda: n.verify(self.reference, files, self.style, values),
+                lambda: self.verify(files, values),
             )
             check_result(result, self.base)
+            if name == "reproduced":
+                original_probes = set(result["probes"])
             p.require(
                 result["failed"] == expected
                 and set(result["probes"]) <= set(values)
-                and (expected or not result["probes"]),
+                and (self.real or expected or not result["probes"]),
                 "C++ verification drift",
             )
         covered = len(values) >= 5
@@ -399,6 +457,21 @@ class NativeTeam(Team):
             if self.locked
             else "unresolved"
         )
+        if self.real:
+            if set(result["probes"]) - original_probes or (
+                not self.failed and result["probes"]
+            ):
+                status = "regression"
+            elif not covered:
+                status = "hold"
+            return dict(
+                status=status,
+                seeded=False,
+                generated_valid=len(values),
+                covered=covered,
+                probe_mismatches=result["probes"],
+                original_mismatches=sorted(original_probes),
+            )
         return dict(
             status=status if covered else "hold",
             seeded=True,

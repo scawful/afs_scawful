@@ -52,7 +52,7 @@ def restore(entry):
     manifest = p.read(run / "manifest.json")
     spec = manifest["spec"]
     packet = p.sha(p.encode(manifest))
-    if spec.get("protocol_team") == 3:
+    if spec.get("protocol_team") in (3, 5):
         from . import team_cpp
 
         p.require(
@@ -85,7 +85,7 @@ def restore(entry):
         and manifest["context"] == str(ctx)
         and spec["root"] == str(root)
         and re.fullmatch(r"[0-9a-f]{40,64}", spec["head"])
-        and spec["protocol_team"] in (1, 2)
+        and spec["protocol_team"] in (1, 2, 4)
         and manifest["models"] == s.MODELS,
         "team job or manifest drift",
     )
@@ -145,7 +145,17 @@ def assignment(entry):
             selected=receipt["symbols"],
             digest=p.sha(p.encode(receipt)),
         )
+    detail = {}
+    if team.spec["protocol_team"] in (4, 5):
+        detail = dict(
+            language="Python" if team.spec["protocol_team"] == 4 else "C++",
+            explorer=team.spec.get("explorer", "clang"),
+            protected_rollbacks=sum(
+                bool(a.get("protected_failure")) for a in team.attempts
+            ),
+        )
     return dict(
+        **detail,
         **({"boundary": final["boundary"]} if "boundary" in final else {}),
         id=entry["id"],
         team=team.job.id,
@@ -206,6 +216,18 @@ def scorecard(cohort):
             median(sum(s["seconds"] for s in r["stages"].values()) for r in rows), 4
         ),
     )
+    if all("language" in row for row in rows):
+        totals["protected_rollbacks"] = sum(row["protected_rollbacks"] for row in rows)
+        totals["by_language"] = {}
+        for lang in sorted({row["language"] for row in rows}):
+            part = [row for row in rows if row["language"] == lang]
+            totals["by_language"][lang] = dict(
+                assignments=len(part),
+                failures=2 * len(part),
+                repaired=sum(row["repaired"] for row in part),
+                complete=sum(row["complete"] for row in part),
+                verified=sum(row["status"] == "verified" for row in part),
+            )
     by_actor = {
         actor: {
             k: sum(stage[k] for stage in stages if stage["actor"] == actor)
@@ -229,7 +251,7 @@ def boundary_review(team, *, tests=None, receipt=None):
     from .team_repair import check_result
 
     p.require(
-        team.spec["protocol_team"] == 2,
+        team.spec["protocol_team"] in (2, 4),
         "boundary checks require a Python navigation job",
     )
     path = team.run / "boundary.json"

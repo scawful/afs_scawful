@@ -11,6 +11,7 @@ from . import (
     patch_explore as e,
     syntax_repair as s,
     team_gate,
+    team_feedback as feedback,
     team_navigation as nav,
 )
 
@@ -19,12 +20,25 @@ TEAM_SCOPE = "python-engineering-team"
 
 
 def register_team(phases):
+    audit = phases.add_parser(
+        "team-exploration-audit",
+        help="Reproduce a matched Devstral navigation benchmark offline",
+    )
+    audit.add_argument("--cohort", type=Path, required=True)
+    audit.add_argument("--directory", type=Path, required=True)
+    audit.add_argument("--plan-sha256", required=True)
     native = phases.add_parser(
         "team-cpp-prepare",
         help="Reserve a seeded qualification on isolated Yaze headers",
     )
     native.add_argument("--exercise", required=True, choices=["coordinates", "routing"])
     native.add_argument("--created-by", required=True)
+    utility = phases.add_parser(
+        "team-utility-prepare",
+        help="Test one real Yaze utility assignment on unmodified headers",
+    )
+    utility.add_argument("--case", required=True, choices=["Y1", "Y2"])
+    utility.add_argument("--created-by", required=True)
     for phase in ("team-plan", "team-run"):
         batch = phases.add_parser(
             phase, help="Check or advance one reviewed team cohort"
@@ -47,6 +61,11 @@ def register_team(phases):
     reserve.add_argument("--created-by", required=True)
     prep = phases.add_parser(
         "team-prepare", help="Verify and pin two independent failures"
+    )
+    prep.add_argument(
+        "--explorer",
+        choices=nav.EXPLORERS,
+        help="Use the measured exploration view with protected retry feedback",
     )
     for name in ("spec", "regression", "audit", "probe"):
         prep.add_argument("--" + name, type=Path, required=True)
@@ -128,7 +147,8 @@ class Team:
         self.attempts = []
         self.check = None
         self.review = None
-        self.navigate = spec.get("protocol_team") == 2
+        self.protected = spec.get("protocol_team") == 4
+        self.navigate = self.protected or spec.get("protocol_team") == 2
 
     def next(self):
         return team_gate.next_assignment(self.packet, self.receipts, self.spec["gate"])
@@ -191,7 +211,16 @@ class Team:
         funcs = self.index()
         exclude = set(self.locked)
         available = {k: v for k, v in funcs.items() if k not in exclude}
-        if self.navigate:
+        if self.protected:
+            body = nav.explore(
+                self.spec["prompt"], funcs, self.spec["explorer"], exclude
+            )
+            if recovery:
+                body = body.replace(
+                    "Choose exactly two distinct numeric IDs",
+                    "Choose one or two distinct numeric IDs",
+                )
+        elif self.navigate:
             body = nav.index(self.spec["prompt"], funcs, exclude)
         else:
             body = nav.initial(self.spec, self.active)
@@ -199,7 +228,11 @@ class Team:
             body += (
                 "\nRemaining failure count: "
                 + str(len(self.failed))
-                + ". Reassess the index. Pick up to three still relevant IDs. "
+                + (
+                    ". Reassess the index. Pick one or two still relevant IDs. "
+                    if self.protected
+                    else ". Reassess the index. Pick up to three still relevant IDs. "
+                )
             )
             body += (
                 "Never change retained functions "
@@ -222,12 +255,18 @@ class Team:
                     type="array",
                     items=dict(type="string", enum=list(available)),
                     minItems=1 if recovery else 2,
-                    maxItems=min(3 if recovery else 4, len(available)),
+                    maxItems=min(
+                        2 if self.protected else (3 if recovery else 4), len(available)
+                    ),
                 )
             )
         for retry in range(2 if not recovery else 1):
             prompt = body + (
-                "\nUse two or three different numeric IDs as strings. No paths."
+                (
+                    "\nReturn exactly two distinct IDs as strings."
+                    if self.protected
+                    else "\nUse two or three different numeric IDs as strings. No paths."
+                )
                 if retry
                 else ""
             )
@@ -266,6 +305,10 @@ class Team:
         if previous:
             last = previous[-1]
             note += " Last attempt " + last["action"] + ". " + last["hint"]
+            if self.protected:
+                note += (
+                    " Prior expression IDs: " + ", ".join(last.get("sites", [])) + "."
+                )
         if self.navigate:
             note += "\nOpen behaviors: " + nav.symptoms(self.spec, self.failed)
         body, refs, _ = s.context(
@@ -324,6 +367,8 @@ class Team:
                 "invalid edit",
             )
             values = p.unique([(m["id"], m["expression"]) for m in reply["edits"]])
+            if self.protected:
+                event["sites"] = [k for k in values if k in refs][:3]
             candidate, changed_symbol = s.edits(self.active, refs, dict(edits=values))
             p.require(changed_symbol == symbol, "wrong function")
             changed, diff = s.delta(self.original, candidate)
@@ -340,7 +385,9 @@ class Team:
             subprocess.CalledProcessError,
         ) as error:
             if self.navigate:
-                event["hint"] = nav.hint(error)
+                event["hint"] = (
+                    feedback.rejection(error) if self.protected else nav.hint(error)
+                )
             return
         idx = str(len(self.calls))
         event["patch"] = self.record("candidate-" + idx + ".diff", diff)
@@ -353,6 +400,13 @@ class Team:
         check_result(result, self.base)
         failed = result["failed"]
         if set(failed) < set(self.failed):
+            if self.protected:
+                concern = feedback.guard_candidate(self, candidate, idx)
+                if concern:
+                    event.update(
+                        action="rolled_back", hint=concern, protected_failure=True
+                    )
+                    return
             self.active, self.failed = candidate, failed
             self.locked.append(key)
             event.update(action="retained", hint="Retained.")
@@ -361,6 +415,9 @@ class Team:
                 action="rolled_back",
                 hint=f"No net progress. {len(set(failed) - set(self.failed))} previously passing checks broke.",
             )
+
+            if self.protected:
+                event["hint"] = feedback.failed_checks(result, self.failed, self.spec)
 
     def repair(self, recovery):
         preferred = [k for k in self.selected if k not in self.locked]
@@ -380,7 +437,7 @@ class Team:
                     self.active,
                     self.spec["sources"],
                     [key],
-                    " " * (950 if self.navigate else 500),
+                    " " * (1300 if self.protected else (950 if self.navigate else 500)),
                     focus=True,
                 )
                 if self.navigate and not refs:
@@ -614,12 +671,22 @@ def execute(args):
     from .repair_job import reserve
     from .team_review import probe_shape
 
+    if args.phase == "team-exploration-audit":
+        from .team_benchmark import audit
+
+        p.require(args.job is None, "supply a cohort")
+        return audit(p.read(args.cohort), args.directory, args.plan_sha256)
     if args.phase in ("team-plan", "team-run"):
         return schedule(args)
     if args.phase == "team-build":
         p.require(args.job is None, "unexpected job")
         return team_gate.build()
     root = args.project.resolve(strict=True)
+    if args.phase == "team-utility-prepare":
+        from . import team_tasks
+
+        p.require(args.job is None, "unexpected job")
+        return team_tasks.prepare(root, args.case, args.created_by)
     if args.phase == "team-cpp-prepare":
         from . import team_cpp
 
@@ -640,6 +707,15 @@ def execute(args):
             "two independent failures required",
         )
         probe_shape(raw["probe_seed"])
+        extra = dict(
+            gate=team_gate.installed(), protocol_team=2, feedback=nav.feedback(raw)
+        )
+        if getattr(args, "explorer", None):
+            p.require(
+                extra["feedback"] and args.explorer in nav.EXPLORERS,
+                "need a measured view and two symptoms",
+            )
+            extra.update(protocol_team=4, explorer=args.explorer)
         return s.prepare(
             args,
             root,
@@ -647,9 +723,7 @@ def execute(args):
             run,
             scope=TEAM_SCOPE,
             raw=raw,
-            extra=dict(
-                gate=team_gate.installed(), protocol_team=2, feedback=nav.feedback(raw)
-            ),
+            extra=extra,
         )
 
     team, check = pickup(root, job, run, args.packet_sha256)

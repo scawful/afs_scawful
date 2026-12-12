@@ -363,3 +363,51 @@ quiet-build -- "$AFS" local-patch --project "$YAZE" team-cpp-prepare \
 Each command validates the baseline and reserves its own job. Use the returned `job` as the `team` value and the Yaze root as the project in a separate cohort. Run `team-plan` and `team-run` as in section 8, wrapping the run with `quiet-build --`. Inspect the recorded diff against the seeded copy. Use the matching packet and final receipt for `team-close`. The scorecard labels the result `seeded-cpp-headers` and rejects mixed cohorts.
 
 A temporary CMake target emits a compilation database. Clang supplies the seven signatures and editable return spans. AFS accepts only bounded integer expressions over the original parameter. It verifies every other byte before building a driver formatted with Yaze’s Google style. The driver compares each function against the clean implementation on all 65,536 unsigned 16-bit inputs under the macOS sandbox, with undefined arithmetic traps. Granite also supplies independent values, which are checked against the same reference. A passing result establishes equivalence for these functions over that domain only. It says nothing about negative object IDs, renderer output or editor integration.
+
+## 10. Choose a source view and verify repairs
+
+Use the Python preparation flow from section 8 with `--explorer signatures` to opt into protocol 4. The four choices keep file and symbol order fixed. Each locator request gets two choices. Recovery gets one or two unlocked IDs. Each view is built from the approved tracked source snapshots.
+
+| View | Information shown during location |
+|---|---|
+| `names` | File and function names |
+| `signatures` | Names and compact parameter and return types |
+| `calls` | Signatures and local call relationships |
+| `parallel` | Calls, similarly named functions, and identifiers also mentioned in the report |
+
+For a matched benchmark use the same closed Python jobs, two independently specified targets per job, and all four views in rotating order. Keep judgments and expected IDs private. The benchmark passes only the rendered prompt and numeric ID schema to Devstral. Freeze the plan digest outside the result folder before dispatch. Score invalid or duplicate ID replies as misses. Select by both targets found, then by total target hits, then by the order above. Target recall and correctness of a proposed change measure different things.
+
+To audit a completed study, use the **original benchmark cohort** of closed Python jobs. The directory contains the frozen plan, one start marker and reply per case and view, and results. The command checks the original source records, symbol IDs, prompt, selection schema, model identity, request and response hashes, and recalculated totals. It runs offline.
+
+```sh
+"$AFS" local-patch team-exploration-audit --cohort "$BENCHMARK_COHORT" \
+  --directory "$BENCHMARK_DIR" --plan-sha256 "$BENCHMARK_PLAN_SHA"
+```
+
+For a fresh experiment, use a different set of assignments. Give each Python job two plain symptoms keyed by the regression IDs in its private spec. Reserve it as in section 8. Record the selected view in the preparation packet.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-prepare \
+  --spec "$SPEC" --regression "$REGRESSION" --audit "$AUDIT" --probe "$PROBE" \
+  --explorer signatures
+```
+
+The verifier identifies formatting-only edits, unsupported calls, invalid syntax, changed precedence, newly failing checks and common exception categories. It sends bounded explanations and the IDs of prior expression choices. It keeps the private tests and raw output local. Before locking a promising change, it runs the author audit and the original seed on the entire candidate. A changed protected result rolls back that attempt. The audit and seed are now early checks. Hold extra boundary cases back until closure so final review remains independent. Use `team-close --boundary` for each Python job in the experiment. The scorecard tracks protected rollbacks and separates language totals for a protocol 4 and 5 cohort.
+
+## 11. Run real Yaze utility assignments
+
+Protocol 5 starts from unmodified Git blobs. Two reviewed cases are available. Y1 exercises negative integer dungeon coordinates against the containing-cell convention. Y2 exercises ceiling division for the tile action toolbar and adaptive sheet layout near the signed 32-bit limit. The latter is a synthetic limit input to a real utility. Neither case requires a ROM or an editor window.
+
+```sh
+YAZE="$HOME/src/hobby/yaze"
+quiet-build -- "$AFS" local-patch --project "$YAZE" team-utility-prepare \
+  --case Y1 --created-by "$USER"
+quiet-build -- "$AFS" local-patch --project "$YAZE" team-utility-prepare \
+  --case Y2 --created-by "$USER"
+```
+
+Review the two original failures and four passing controls per job. Put each returned job ID in its own cohort row using the Yaze root. The run can include real Python jobs. Keep seeded section 9 qualifications separate. Run `team-plan`, review the digest, then use `quiet-build --` around the section 8 run command. Review candidate diffs and receipts before closing. The native verifier uses GoogleTest, so the separate Python `--boundary` option does not apply to these rows.
+
+The Mac checks Yaze, ImGui and formatting pins, extracts source spans using Clang with a scratch CMake compilation database, and limits changes to integer expressions over the original locals. The scratch driver uses Yaze formatting and links the local ARM GoogleTest libraries. Y1 checks integer positions from −65,535 to 65,535 across multiple grid sizes, including exact multiples and disabled grids. Y2 checks ordinary counts, multiple column widths, the 256 largest signed counts and review inputs. The original overflow is made reproducible with wrapping arithmetic only while a known broken row expression remains. Every unchanged broken expression must still fail. All candidates eligible to pass use strict undefined-behavior traps without wrapping. The compiled test executable runs inside the macOS sandbox.
+
+Preserve the reviewed Git objects, local job evidence, verifier source revision and installed native handoff checker. Replay never runs a submitted edit. These checks cover the selected utility contracts only. The editor owner still controls source integration, UI testing and acceptance.
