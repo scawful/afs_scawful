@@ -63,7 +63,7 @@ def reviewer_prompt(spec, patches, retry=False):
     )
 
 
-def generated(text, seed):
+def generated(text, seed, *, limit=5):
     try:
         reply = s.decode(text)
         values = reply.get("inputs") if isinstance(reply, dict) else reply
@@ -71,7 +71,7 @@ def generated(text, seed):
             return []
         seen = {json.dumps(seed, sort_keys=True)}
         result = []
-        for value in values[:5]:
+        for value in values[:limit]:
             key = json.dumps(value, allow_nan=False, sort_keys=True)
             if len(key) <= 800 and key not in seen:
                 result.append(value)

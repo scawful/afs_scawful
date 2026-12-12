@@ -65,8 +65,8 @@ def register_pair(phases):
             )
 
 
-def request(profile, body):
-    return dict(
+def request(profile, body, schema=None):
+    payload = dict(
         model="afs-" + profile,
         temperature=0,
         max_tokens=1536,
@@ -81,8 +81,16 @@ def request(profile, body):
         ],
     )
 
+    if schema is not None:
+        payload["max_tokens"] = 768
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "team_action", "strict": True, "schema": schema},
+        }
+    return payload
 
-def send(profile, body, job, check):
+
+def send(profile, body, job, check, *, schema=None, agent=AGENT):
     """Relay owns profile activation. Both solvers use one loopback completion protocol."""
     p.require(
         profile in MODELS and 0 < len(body) <= LIMIT, "invalid model or prompt size"
@@ -90,7 +98,7 @@ def send(profile, body, job, check):
     path = leases.lease_path("mm-gpu")
     try:
         lock = leases.acquire(
-            path, owner=AGENT, task=f"{job.id} {profile}", wait_seconds=25
+            path, owner=agent, task=f"{job.id} {profile}", wait_seconds=25
         )
     except leases.LeaseBusy as exc:
         raise ValueError("MM busy, no request sent") from exc
@@ -120,6 +128,15 @@ def send(profile, body, job, check):
             ]
 
         # Do not ask LM Studio to auto-load a model or evict a user session.
+        active = loaded()
+        p.require(
+            len(active) <= 1
+            and all(
+                (key, model) in {("afs-" + k, v) for k, v in MODELS.items()}
+                for key, model in active
+            ),
+            "unexpected LM Studio workload",
+        )
         activated = not health[profile]["loaded"]
         if activated:
             warm = dict(
@@ -139,7 +156,8 @@ def send(profile, body, job, check):
             check()
         expected = [("afs-" + profile, MODELS[profile])]
         p.require(loaded() == expected, "unexpected active MM instance")
-        msg = request(profile, body)
+        check()
+        msg = request(profile, body, schema)
         start = time.monotonic()
         result = json.loads(
             p.remote(
@@ -174,10 +192,10 @@ def send(profile, body, job, check):
         leases.release(path, token=lock["token"])
 
 
-def validate_response(raw, profile, body):
+def validate_response(raw, profile, body, schema=None):
     p.require(
         raw["profile"] == profile
-        and raw["request"] == p.sha(p.encode(request(profile, body)))
+        and raw["request"] == p.sha(p.encode(request(profile, body, schema)))
         and raw["finish"] in ("stop", "length")
         and raw["host"] == "medical-mechanica"
         and raw["model"] == MODELS[profile]
@@ -320,9 +338,9 @@ def decode(text):
     return json.loads(fence.group(1) if fence else text, object_pairs_hook=p.unique)
 
 
-def selection(values, funcs):
+def selection(values, funcs, *, minimum=2):
     p.require(
-        isinstance(values, list) and 2 <= len(values) <= 4,
+        isinstance(values, list) and minimum <= len(values) <= 4,
         "choose two to four functions",
     )
     picked = []
@@ -547,9 +565,9 @@ def read_inputs(run):
     }
 
 
-def freeze(root, job, spec, inputs):
+def freeze(root, job, spec, inputs, *, scope=SCOPE):
     manifest, files, _, _ = e.snapshot(
-        root, job, spec, inputs["regression"], scope_name=SCOPE
+        root, job, spec, inputs["regression"], scope_name=scope
     )
     body, _, _ = context(
         job.prompt, files, spec["sources"], [], "Locate the affected functions."
@@ -564,7 +582,7 @@ def freeze(root, job, spec, inputs):
     return manifest, files, body
 
 
-def prepare(args, root, job, run):
+def prepare(args, root, job, run, *, scope=SCOPE, extra=None):
     from .repair_review import controls
 
     raw = p.read(args.spec)
@@ -582,6 +600,8 @@ def prepare(args, root, job, run):
             "probe_seed",
         )
     }
+    if extra:
+        spec.update(extra)
     if getattr(args, "focus", False):
         spec["focus"] = True
     p.require(
@@ -590,7 +610,7 @@ def prepare(args, root, job, run):
     )
     inputs = {k: getattr(args, k).read_text() for k in ("regression", "audit", "probe")}
     p.require(not run.exists(), "existing job")
-    manifest, files, body = freeze(root, job, spec, inputs)
+    manifest, files, body = freeze(root, job, spec, inputs, scope=scope)
     base = p.check(root, files, e.native(spec), "baseline")
     p.check_baseline(base, spec["fails"])
     smoke = controls(root, files, inputs, [spec["probe_seed"]])
@@ -615,12 +635,12 @@ def prepare(args, root, job, run):
     )
 
 
-def pinned(root, job, run, digest):
+def pinned(root, job, run, digest, *, agent=AGENT, scope=SCOPE):
     manifest = p.read(run / "manifest.json")
     p.require(p.sha(p.encode(manifest)) == digest, "wrong packet")
     spec = manifest["spec"]
     current, files, body = freeze(
-        root, p.owner(root, job.id, agent=AGENT), spec, read_inputs(run)
+        root, p.owner(root, job.id, agent=agent), spec, read_inputs(run), scope=scope
     )
     base = p.read(run / "baseline.json")
     current.update(

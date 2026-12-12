@@ -240,3 +240,76 @@ The cohort is a JSON array with one object per pair, for example `[{"id":"A1","p
 For a fresh job, add `--focus` to `syntax-prepare` to present one self-selected function at a time. The model starts with the same index and chooses the functions itself. AFS rotates to the next selection after an unsuccessful attempt, removes retained functions from the edit list, and rejects redundant reads while a selected function is waiting. A retained change stays in the combined sandbox diff. Expression IDs are local to the current prompt.
 
 Keep this diagnostic in its own cohort. A retry on previously seen tasks can diagnose a loop or show that the interface matters. Use fresh assignments to estimate general performance. The scorecard refuses a mix of modes or duplicate assignments. Repeated prompts, truncated replies and edits that reached verification are counted separately.
+
+## 8. Run a local engineering team
+
+A team works on **one combined proposal** per assignment. Use this for a Python bug with two independently testable failures. If the location and fix are already known, use the simpler supervised workflow in section 3.
+
+| Stage | Worker | What advances |
+|---|---|---|
+| Locate | Devstral | Two to four candidate functions from the reviewed index |
+| Repair | Gemma | One function per turn, up to four model calls. Each retained edit must remove a failure without introducing any new one. |
+| Recover | Devstral | Only when failures remain. Reopen the index, reassess attempted functions and address the remaining behavior within four calls. Retained changes stay locked. |
+| Review | Granite and the Mac verifier | Generate up to two batches of seven typed inputs. Reproduce the original failures and retest the cumulative diff with reserved assertions and differential probes. |
+| Close | Project reviewer | Inspect the patch, gate results and relevant callers. Record the reviewed digest and any hold. Landing remains a separate owner action. |
+
+### Prepare the native checker
+
+Use the environment from section 1 and an Apple developer toolchain on the verifier Mac. Build once per checker source revision. The command installs a user-local executable and build record under `~/.local/state/afs/team-tools`. It never reads an executable path from a model or job.
+
+```sh
+quiet-build -- "$HOME/src/tools/bin/afs" local-patch team-build
+```
+
+The C++17 checker keeps phase ownership and transition validation separate from Python inference and testing. It checks the incoming digest, actor, stage, call budget and identities of unresolved failures. The two bits in its failure mask correspond to the two sorted baseline test IDs. A previously fixed bit cannot return. AFS reconstructs the full prior transcript and test decisions on each pickup. The job pins the checker source and binary digests. Preserve the installed checker, formatter, source Git objects and job directory for offline replay. Build and test in the AFS extension, without using a Yaze build tree.
+
+### Create one or more jobs
+
+Use the scope and independent test rules in sections 6 and 7. Supply exactly two named failures and at least one passing control. A probe accepts one integer, a string or a fixed vector of one to eight integers. Its trusted adapter must validate the domain and reject out-of-range inputs. Keep live data, secrets and ROMs out of every visible source body. The model can select any function in the approved modules. Test code, target lists and owner solutions remain local.
+
+```sh
+AFS="$HOME/src/tools/bin/afs"
+"$AFS" local-patch --project "$PWD" team-reserve --spec "$SPEC" --created-by "$USER"
+# Use the returned job ID for JOB.
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-prepare \
+  --spec "$SPEC" --regression "$REGRESSION" --audit "$AUDIT" --probe "$PROBE"
+```
+
+The reservation lasts two hours. The returned packet binds the checkout, revision, original tests and seed. Inspect the inputs, the initial prompt and the two baseline failures. Repeat for each assignment. Put the job IDs in a private JSON cohort file with the following shape.
+
+```json
+[{"id":"A1","project":"/absolute/project","team":"job-id"}]
+```
+
+### Plan and execute
+
+```sh
+"$AFS" local-patch team-plan --cohort "$COHORT"
+# Review every row and set PLAN to the returned digest.
+"$AFS" local-patch team-run --cohort "$COHORT" --plan-sha256 "$PLAN" \
+  --confirm-mm-gpu --allow-sandbox-checks
+```
+
+Planning uses local evidence only. Execution revalidates every row before inference. It runs one stage across the cohort at a time to limit model reloads. Use the same `--through locate`, `--through repair` or `--through recover` option on both commands for a shorter run. The default stops after review. The profile activation request is counted separately from work requests. Keep the shared compute lease and approvals from section 7. A job never falls back to hosted inference.
+
+To take a single step, use the packet and the preceding receipt digest. For the first step use the packet itself as the preceding digest.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-step --stage "$STAGE" \
+  --packet-sha256 "$PACKET" --after-sha256 "$PREVIOUS" \
+  --confirm-mm-gpu --allow-sandbox-checks
+```
+
+Each stage reserves one attempt before sending anything. If the caller stops after a completed stage, rerun the plan and review the new digest. An incomplete or interrupted stage blocks reuse. Preserve its artifacts and check the claim before reserving a replacement. Never remove a dispatch marker to replay an uncertain request.
+
+### Verify and close
+
+Inspect `$RUN/review/receipt.json`, the final `proposal.diff` when present, the original tests, generated inputs, and any reserved failures. A valid review needs five distinct in-domain generated examples in addition to the seed. A clean behavioral check cannot prove the change is within scope. Use `--hold 'reason'` for an overbroad edit or any unanswered owner concern.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-close \
+  --packet-sha256 "$PACKET" --after-sha256 "$REVIEW_DIGEST"
+"$AFS" local-patch scorecard --cohort "$COHORT"
+```
+
+The scorecard counts eliminated baseline failures, complete assignments, review regressions, holds and verified proposals separately. It checks the closed queue record and recomputes the handoff chain without invoking MM or executing proposed Python. A verified proposal has passed these checks and explicit review. No team command modifies the source checkout.

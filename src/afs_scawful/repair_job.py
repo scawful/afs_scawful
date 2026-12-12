@@ -14,8 +14,15 @@ from . import local_patch as p
 from .syntax_repair import AGENT, SCOPE
 
 
-def reserve(root: Path, spec_path: Path, created_by: str) -> dict[str, str]:
+def reserve(
+    root: Path, spec_path: Path, created_by: str, *, team=False
+) -> dict[str, str]:
     """Lease a fresh ID first. The only visible Markdown state is running."""
+    agent, scope = AGENT, SCOPE
+    if team:
+        from .team_repair import TEAM_AGENT, TEAM_SCOPE
+
+        agent, scope = TEAM_AGENT, TEAM_SCOPE
     root = Path(root).resolve(strict=True)
     spec_path = Path(spec_path)
     spec = p.read(spec_path)
@@ -44,12 +51,14 @@ def reserve(root: Path, spec_path: Path, created_by: str) -> dict[str, str]:
     now = datetime.now(timezone.utc)
     job = AgentJob(
         id=f"{now:%Y%m%dT%H%M%S}-{uuid.uuid4().hex}",
-        title=f"Matched local repair {spec_path.stem} {root.name}",
+        title=f"Local team {spec_path.stem} {root.name}"
+        if team
+        else f"Matched local repair {spec_path.stem} {root.name}",
         prompt=prompt,
         status="running",
-        assigned_to=AGENT,
+        assigned_to=agent,
         created_by=created_by,
-        scope=SCOPE,
+        scope=scope,
         expected_output="Isolated local model proposals and audit. No checkout writes.",
         created_at=now.isoformat(),
         updated_at=now.isoformat(),
@@ -66,7 +75,7 @@ def reserve(root: Path, spec_path: Path, created_by: str) -> dict[str, str]:
     )
     claim = None
     try:
-        claim = store.claim_work(AGENT, "agent_job", job.id, lease_seconds=7200)
+        claim = store.claim_work(agent, "agent_job", job.id, lease_seconds=7200)
         try:
             with file_lock(queue._lock_path()):
                 p.require(
@@ -79,14 +88,14 @@ def reserve(root: Path, spec_path: Path, created_by: str) -> dict[str, str]:
             # The rename happened. Reconfirm durability before returning
             # a receipt, and never release the lease under a visible job.
             p.require(queue.confirm_durable(job.id) == job, "unconfirmed repair job")
-        p.require(p.owner(root, job.id, agent=AGENT) == job, "repair owner drift")
+        p.require(p.owner(root, job.id, agent=agent) == job, "repair owner drift")
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         if (
             claim is not None
             and queue.get(job.id) is None
             and store.get("agent_job", job.id) == claim
         ):
-            store.release("agent_job", job.id, agent=AGENT)
+            store.release("agent_job", job.id, agent=agent)
         raise ValueError(f"Check repair reservation {job.id}: {exc}") from exc
     return dict(
         id=job.id,

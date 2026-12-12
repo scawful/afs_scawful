@@ -729,6 +729,9 @@ def register_parsers(subparsers):
     from .syntax_repair import register_pair
 
     register_pair(phases)
+    from .team_repair import register_team
+
+    register_team(phases)
     loop = phases.add_parser(
         "loop",
         help="Try bounded private Gemma edits and sandbox checks, stopping for final review",
@@ -745,7 +748,7 @@ def register_parsers(subparsers):
         "--cohort",
         type=Path,
         required=True,
-        help="JSON list with id, project and jobs, job or pair",
+        help="JSON list with id, project and jobs, job, pair or team",
     )
     prep = phases.add_parser(
         "prepare", help="Reproduce owner-authored failures and inspect the exact prompt"
@@ -810,6 +813,16 @@ def run_command(args):
                 and isinstance(cohort, list)
                 and cohort
                 and all(
+                    isinstance(row, dict) and set(row) == {"id", "project", "team"}
+                    for row in cohort
+                )
+            ):
+                from .team_scorecard import scorecard
+            elif (
+                args.phase == "scorecard"
+                and isinstance(cohort, list)
+                and cohort
+                and all(
                     isinstance(row, dict) and set(row) == {"id", "project", "pair"}
                     for row in cohort
                 )
@@ -820,6 +833,11 @@ def run_command(args):
             else:
                 from .patch_scorecard import scorecard
             print(encode(scorecard(cohort)), end="")
+            return 0
+        if args.phase.startswith("team-"):
+            from .team_repair import execute
+
+            print(encode(execute(args)), end="")
             return 0
         if args.phase == "syntax-reserve":
             from .repair_job import reserve
