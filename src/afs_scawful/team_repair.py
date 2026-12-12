@@ -6,13 +6,25 @@ import json
 from pathlib import Path
 import subprocess
 
-from . import local_patch as p, patch_explore as e, syntax_repair as s, team_gate
+from . import (
+    local_patch as p,
+    patch_explore as e,
+    syntax_repair as s,
+    team_gate,
+    team_navigation as nav,
+)
 
 TEAM_AGENT = "afs-local-team"
 TEAM_SCOPE = "python-engineering-team"
 
 
 def register_team(phases):
+    native = phases.add_parser(
+        "team-cpp-prepare",
+        help="Reserve a seeded qualification on isolated Yaze headers",
+    )
+    native.add_argument("--exercise", required=True, choices=["coordinates", "routing"])
+    native.add_argument("--created-by", required=True)
     for phase in ("team-plan", "team-run"):
         batch = phases.add_parser(
             phase, help="Check or advance one reviewed team cohort"
@@ -54,6 +66,11 @@ def register_team(phases):
             )
         else:
             cmd.add_argument("--hold", default="")
+            cmd.add_argument(
+                "--boundary",
+                type=Path,
+                help="Run a separate owner-authored pytest suite in the sandbox",
+            )
 
 
 def fields(**properties):
@@ -111,6 +128,7 @@ class Team:
         self.attempts = []
         self.check = None
         self.review = None
+        self.navigate = spec.get("protocol_team") == 2
 
     def next(self):
         return team_gate.next_assignment(self.packet, self.receipts, self.spec["gate"])
@@ -173,13 +191,10 @@ class Team:
         funcs = self.index()
         exclude = set(self.locked)
         available = {k: v for k, v in funcs.items() if k not in exclude}
-        body, _, _ = s.context(
-            self.spec["prompt"],
-            self.active,
-            self.spec["sources"],
-            [],
-            "Locate the affected functions.",
-        )
+        if self.navigate:
+            body = nav.index(self.spec["prompt"], funcs, exclude)
+        else:
+            body = nav.initial(self.spec, self.active)
         if recovery:
             body += (
                 "\nRemaining failure count: "
@@ -192,13 +207,31 @@ class Team:
                 + ". Prior attempts (ID, outcome): "
                 + str([(e["key"], e["action"]) for e in self.attempts])
             )
+            if self.navigate:
+                body += "\nStill failing: " + nav.symptoms(self.spec, self.failed)
+                body += nav.alternatives(
+                    funcs,
+                    self.attempts,
+                    self.locked,
+                    self.spec["prompt"] + " " + nav.symptoms(self.spec, self.failed),
+                )
+        schema = READ
+        if self.navigate:
+            schema = fields(
+                read=dict(
+                    type="array",
+                    items=dict(type="string", enum=list(available)),
+                    minItems=1 if recovery else 2,
+                    maxItems=min(3 if recovery else 4, len(available)),
+                )
+            )
         for retry in range(2 if not recovery else 1):
             prompt = body + (
                 "\nUse two or three different numeric IDs as strings. No paths."
                 if retry
                 else ""
             )
-            raw = self.ask(prompt, READ)
+            raw = self.ask(prompt, schema)
             try:
                 reply = s.decode(raw["content"])
                 p.require(
@@ -213,6 +246,12 @@ class Team:
                     and all(isinstance(k, str) for k in values),
                     "invalid symbol IDs",
                 )
+                if self.navigate:
+                    p.require(
+                        all(k in available for k in values)
+                        and len(values) <= schema["properties"]["read"]["maxItems"],
+                        "unavailable ID",
+                    )
                 picked = s.selection(values, available, minimum=1 if recovery else 2)
                 self.selected = picked
                 return
@@ -227,6 +266,8 @@ class Team:
         if previous:
             last = previous[-1]
             note += " Last attempt " + last["action"] + ". " + last["hint"]
+        if self.navigate:
+            note += "\nOpen behaviors: " + nav.symptoms(self.spec, self.failed)
         body, refs, _ = s.context(
             self.spec["prompt"],
             self.active,
@@ -242,7 +283,23 @@ class Team:
             "Omit return, indentation and assignment. Use single quotes inside Python.\nVerifier: "
             + note
         )
-        raw = self.ask(body, EDIT)
+        schema = EDIT
+        if self.navigate:
+            links = nav.related(self.index(), key)
+            if links and len(body) + len(links) + 2 <= s.LIMIT:
+                body += "\n" + links
+            schema = fields(
+                edits=dict(
+                    type="array",
+                    items=fields(
+                        id=dict(type="string", enum=list(refs)),
+                        expression=dict(type="string"),
+                    ),
+                    minItems=1,
+                    maxItems=3,
+                )
+            )
+        raw = self.ask(body, schema)
         event = dict(
             key=key,
             symbol=symbol,
@@ -281,7 +338,9 @@ class Team:
             SyntaxError,
             RecursionError,
             subprocess.CalledProcessError,
-        ):
+        ) as error:
+            if self.navigate:
+                event["hint"] = nav.hint(error)
             return
         idx = str(len(self.calls))
         event["patch"] = self.record("candidate-" + idx + ".diff", diff)
@@ -316,14 +375,16 @@ class Team:
             if key in self.locked:
                 continue
             try:
-                s.context(
+                _, refs, _ = s.context(
                     self.spec["prompt"],
                     self.active,
                     self.spec["sources"],
                     [key],
-                    " " * 500,
+                    " " * (950 if self.navigate else 500),
                     focus=True,
                 )
+                if self.navigate and not refs:
+                    continue
             except ValueError:
                 continue
             self.edit(key)
@@ -334,6 +395,11 @@ class Team:
 
         if not self.calls:
             self.locate(True)
+
+    def audit(self):
+        from .team_review import audit
+
+        return audit(self)
 
     def stage(self, check=None):
         phase, self.actor = self.next()
@@ -364,9 +430,7 @@ class Team:
         elif phase in ("repair", "recover"):
             self.repair(phase == "recover")
         else:
-            from .team_review import audit
-
-            self.review = audit(self)
+            self.review = self.audit()
         changed, diff = s.delta(self.original, self.active)
         patch = self.record("proposal.diff", diff) if changed else None
         if not changed:
@@ -453,6 +517,23 @@ def schedule_rows(cohort):
     )
 
 
+def pickup(root, job, run, packet):
+    if job.scope == TEAM_SCOPE:
+
+        def check():
+            return s.pinned(root, job, run, packet, agent=TEAM_AGENT, scope=TEAM_SCOPE)
+
+        return Team(root, job, run, packet, *check()), check
+    from . import team_cpp
+
+    p.require(job.scope == team_cpp.SCOPE, "wrong team job")
+
+    def check_cpp():
+        return team_cpp.pinned(root, job, run, packet)
+
+    return team_cpp.NativeTeam(root, job, run, packet, *check_cpp()), check_cpp
+
+
 def schedule(args):
     """One preflight across the cohort. Recheck each pickup before dispatch."""
     import argparse
@@ -467,19 +548,13 @@ def schedule(args):
         root = Path(row["project"]).resolve(strict=True)
         job = p.owner(root, row["team"], agent=TEAM_AGENT)
         run = p.STATE / job.id
-        p.require(run.resolve() == run and job.scope == TEAM_SCOPE, "wrong team job")
+        p.require(run.resolve() == run, "wrong team directory")
         manifest = p.read(run / "manifest.json")
         key = (str(root), manifest["initial"])
         p.require(key not in seen, "repeated team task")
         seen.add(key)
         packet = p.sha(p.encode(manifest))
-        team = Team(
-            root,
-            job,
-            run,
-            packet,
-            *s.pinned(root, job, run, packet, agent=TEAM_AGENT, scope=TEAM_SCOPE),
-        )
+        team, _ = pickup(root, job, run, packet)
         stage = team.replay()
         plan.append(
             dict(
@@ -545,14 +620,20 @@ def execute(args):
         p.require(args.job is None, "unexpected job")
         return team_gate.build()
     root = args.project.resolve(strict=True)
+    if args.phase == "team-cpp-prepare":
+        from . import team_cpp
+
+        p.require(args.job is None, "unexpected job")
+        return team_cpp.prepare(root, args.exercise, args.created_by)
     if args.phase == "team-reserve":
         p.require(args.job is None, "unexpected job")
         return reserve(root, args.spec, args.created_by, team=True)
     p.require(args.job, "team job required")
     job = p.owner(root, args.job, agent=TEAM_AGENT)
     run = p.STATE / job.id
-    p.require(run.resolve() == run and job.scope == TEAM_SCOPE, "wrong team assignment")
+    p.require(run.resolve() == run, "wrong team directory")
     if args.phase == "team-prepare":
+        p.require(job.scope == TEAM_SCOPE, "wrong team assignment")
         raw = p.read(args.spec)
         p.require(
             len(set(raw["fails"])) == len(raw["fails"]) == 2,
@@ -565,23 +646,23 @@ def execute(args):
             job,
             run,
             scope=TEAM_SCOPE,
-            extra=dict(gate=team_gate.installed(), protocol_team=1),
+            raw=raw,
+            extra=dict(
+                gate=team_gate.installed(), protocol_team=2, feedback=nav.feedback(raw)
+            ),
         )
 
-    def check():
-        return s.pinned(
-            root, job, run, args.packet_sha256, agent=TEAM_AGENT, scope=TEAM_SCOPE
-        )
-
-    team = Team(root, job, run, args.packet_sha256, *check())
+    team, check = pickup(root, job, run, args.packet_sha256)
     stage = team.replay()
     p.require(team.tip == args.after_sha256, "stale handoff")
     if args.phase == "team-close":
-        from .team_scorecard import outcome
+        from .team_scorecard import boundary_review, outcome
 
         p.require(stage == "close", "incomplete handoff")
         check()
-        return finish(team, outcome(team, args.hold.strip()))
+        suite = getattr(args, "boundary", None)
+        boundary = boundary_review(team, tests=suite.read_text()) if suite else None
+        return finish(team, outcome(team, args.hold.strip(), boundary))
     p.require(
         args.stage == stage and args.confirm_mm_gpu and args.allow_sandbox_checks,
         "wrong phase or missing authorization",

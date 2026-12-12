@@ -15,7 +15,7 @@ from .syntax_repair import AGENT, SCOPE
 
 
 def reserve(
-    root: Path, spec_path: Path, created_by: str, *, team=False
+    root: Path, spec_path: Path, created_by: str, *, team=False, native=False
 ) -> dict[str, str]:
     """Lease a fresh ID first. The only visible Markdown state is running."""
     agent, scope = AGENT, SCOPE
@@ -23,6 +23,10 @@ def reserve(
         from .team_repair import TEAM_AGENT, TEAM_SCOPE
 
         agent, scope = TEAM_AGENT, TEAM_SCOPE
+        if native:
+            from .team_cpp import SCOPE as native_scope
+
+            scope = native_scope
     root = Path(root).resolve(strict=True)
     spec_path = Path(spec_path)
     spec = p.read(spec_path)

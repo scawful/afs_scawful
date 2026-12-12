@@ -313,3 +313,53 @@ Inspect `$RUN/review/receipt.json`, the final `proposal.diff` when present, the 
 ```
 
 The scorecard counts eliminated baseline failures, complete assignments, review regressions, holds and verified proposals separately. It checks the closed queue record and recomputes the handoff chain without invoking MM or executing proposed Python. A verified proposal has passed these checks and explicit review. No team command modifies the source checkout.
+
+### Navigate the approved Python sources
+
+New jobs use protocol 2. The initial prompt lists functions by file and source order, with stable numeric IDs. It shows parameter names, simple types, and local calls and callers when space permits. The static index recognizes direct calls and methods on `self` and `cls`. Imports and dynamic dispatch can be ambiguous. Large scopes lose detail uniformly before preparation refuses an oversized prompt. Selection gives the solver the body of one approved function and a bounded list of neighbors. Recovery can look for a parallel implementation, a related name or a call edge. Only the editable IDs in the current schema are accepted.
+
+For each failing regression, the assignment author can supply a short description of visible behavior in the private spec. Use either a complete map or omit the field. Only descriptions for unresolved cases reach the repair and recovery prompts. Review these as text that will be sent to MM. Omit names, implementation hints, pasted code, paths and log output.
+
+```json
+{
+  "fails": ["test_first_import", "test_second_import"],
+  "feedback": {
+    "test_first_import": "The project importer still drops a padded label.",
+    "test_second_import": "The saved copy still loses its label."
+  }
+}
+```
+
+Feedback for rejected syntax comes from fixed messages. AFS retains only a strict subset of failing test identities, protects retained IDs, and checks the resulting diff against the original inputs. Older jobs replay with their original prompts and schema.
+
+Keep a copy of the accepted plan and each returned digest outside the job directory. Match the packet and last reviewed receipt before resuming or closing. A recomputed plan alone cannot authenticate a rewritten history. The MM client retries SSH exit 255 on read-only health, model inventory and GPU telemetry requests. Neither profile activation nor generation is retried automatically.
+
+### Check another boundary before accepting a proposal
+
+For a protocol 2 Python job, supply a separate, trusted pytest module with `--boundary` at close. Exercise each affected dimension independently and in combination. Include a case already passing on the original code. For instance, check contradictory preferences both with and without metadata. Include at least one assertion that fails on the original. This suite runs only on the verifier Mac, on both snapshots, after model review. It cannot be used for retries. It does not change the original completion count.
+
+```sh
+"$AFS" local-patch --project "$PWD" --job "$JOB" team-close \
+  --packet-sha256 "$PACKET" --after-sha256 "$REVIEW_DIGEST" \
+  --boundary "$OWNER_TESTS"
+```
+
+A new failure is a regression. A remaining failure blocks acceptance even when the original tests and generated examples passed. The queue outcome pins the private suite and results by digest. Replay verifies them without running the suite. Use the separate `--hold` option to record a review decision in words.
+
+## 9. Qualify the team on isolated Yaze headers
+
+Run these exercises separately from real defects. They introduce two known errors in temporary copies of two pinned headers. The clean source is the reference. The coordinates exercise changes two bit shifts. The routing exercise excludes two inclusive endpoints. Neither job authorizes an editor build, ROM access or a source change.
+
+Use the Mac environment in sections 1 and 8. The local dependencies are CMake, Ninja, Apple Clang, clang-format, the cached GoogleTest headers and the ARM static libraries identified in `team_native.py`. The header and format blobs must match. Requalify the fixture after a source or toolchain change.
+
+```sh
+YAZE="$HOME/src/hobby/yaze"
+quiet-build -- "$AFS" local-patch --project "$YAZE" team-cpp-prepare \
+  --exercise coordinates --created-by "$USER"
+quiet-build -- "$AFS" local-patch --project "$YAZE" team-cpp-prepare \
+  --exercise routing --created-by "$USER"
+```
+
+Each command validates the baseline and reserves its own job. Use the returned `job` as the `team` value and the Yaze root as the project in a separate cohort. Run `team-plan` and `team-run` as in section 8, wrapping the run with `quiet-build --`. Inspect the recorded diff against the seeded copy. Use the matching packet and final receipt for `team-close`. The scorecard labels the result `seeded-cpp-headers` and rejects mixed cohorts.
+
+A temporary CMake target emits a compilation database. Clang supplies the seven signatures and editable return spans. AFS accepts only bounded integer expressions over the original parameter. It verifies every other byte before building a driver formatted with Yaze’s Google style. The driver compares each function against the clean implementation on all 65,536 unsigned 16-bit inputs under the macOS sandbox, with undefined arithmetic traps. Granite also supplies independent values, which are checked against the same reference. A passing result establishes equivalence for these functions over that domain only. It says nothing about negative object IDs, renderer output or editor integration.

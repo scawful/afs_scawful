@@ -90,6 +90,18 @@ def request(profile, body, schema=None):
     return payload
 
 
+def _read_mm(read, *args):
+    """Retry only idempotent telemetry on SSH transport loss. Never resend a POST."""
+    for delay in (0, 1, 3):
+        if delay:
+            time.sleep(delay)
+        try:
+            return read(*args)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 255 or delay == 3:
+                raise
+
+
 def send(profile, body, job, check, *, schema=None, agent=AGENT):
     """Relay owns profile activation. Both solvers use one loopback completion protocol."""
     p.require(
@@ -105,13 +117,13 @@ def send(profile, body, job, check, *, schema=None, agent=AGENT):
     try:
         check()
         curl = 'curl.exe -q -fsS --noproxy "*" --max-time 240 '
-        health = json.loads(p.remote(curl + "http://127.0.0.1:18766/health"))
+        health = json.loads(_read_mm(p.remote, curl + "http://127.0.0.1:18766/health"))
         p.require(
             health[profile]["available"]
             and all(k in MODELS or not v["loaded"] for k, v in health.items()),
             "unavailable profile or another workload active",
         )
-        before = p.gpu()
+        before = _read_mm(p.gpu)
         p.require(
             before["free_mib"] >= 11264 or any(v["loaded"] for v in health.values()),
             "insufficient free memory",
@@ -119,7 +131,7 @@ def send(profile, body, job, check, *, schema=None, agent=AGENT):
 
         def loaded():
             models = json.loads(
-                p.remote(curl + "http://127.0.0.1:18767/api/v1/models")
+                _read_mm(p.remote, curl + "http://127.0.0.1:18767/api/v1/models")
             )["models"]
             return [
                 (i["id"], m["key"])
@@ -183,7 +195,7 @@ def send(profile, body, job, check, *, schema=None, agent=AGENT):
             finish=answer["finish_reason"],
             host="medical-mechanica",
             before=before,
-            after=p.gpu(),
+            after=_read_mm(p.gpu),
             content=answer["message"].get("content") or "",
             seconds=elapsed,
             received=datetime.now(timezone.utc).isoformat(),
@@ -569,9 +581,9 @@ def freeze(root, job, spec, inputs, *, scope=SCOPE):
     manifest, files, _, _ = e.snapshot(
         root, job, spec, inputs["regression"], scope_name=scope
     )
-    body, _, _ = context(
-        job.prompt, files, spec["sources"], [], "Locate the affected functions."
-    )
+    from .team_navigation import initial
+
+    body = initial(spec, files)
     manifest.update(
         initial=p.sha(body),
         private={k: p.sha(v) for k, v in inputs.items()},
@@ -582,10 +594,11 @@ def freeze(root, job, spec, inputs, *, scope=SCOPE):
     return manifest, files, body
 
 
-def prepare(args, root, job, run, *, scope=SCOPE, extra=None):
+def prepare(args, root, job, run, *, scope=SCOPE, extra=None, raw=None):
     from .repair_review import controls
 
-    raw = p.read(args.spec)
+    if raw is None:
+        raw = p.read(args.spec)
     spec = {
         k: raw[k]
         for k in (

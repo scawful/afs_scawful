@@ -7,18 +7,27 @@ from statistics import median
 
 from . import local_patch as p, syntax_repair as s, repair_review as review
 from .explore_scorecard import blob
+from .team_navigation import initial
 from .team_repair import TEAM_AGENT, TEAM_SCOPE, Team, schedule_rows
 
 
-def outcome(team, hold):
+def outcome(team, hold, boundary=None):
     p.require(
         team.next() == ("close", "owner") and team.review is not None, "review required"
     )
     p.require(isinstance(hold, str) and len(hold) <= 500, "invalid owner decision")
+    if boundary is None:
+        p.require(
+            not (team.run / "boundary.json").exists(),
+            "cannot omit an existing boundary review",
+        )
     status = team.review["status"]
+    if boundary and set(boundary["after"]) - set(boundary["before"]):
+        status = "regression"
     if status == "eligible":
-        status = "held" if hold else "verified"
+        status = "held" if hold or (boundary and boundary["after"]) else "verified"
     return dict(
+        **({"boundary": boundary} if boundary else {}),
         job=team.job.id,
         packet=team.packet,
         review=team.tip,
@@ -43,6 +52,26 @@ def restore(entry):
     manifest = p.read(run / "manifest.json")
     spec = manifest["spec"]
     packet = p.sha(p.encode(manifest))
+    if spec.get("protocol_team") == 3:
+        from . import team_cpp
+
+        p.require(
+            job
+            and job.id == job_id
+            and job.status == "done"
+            and not job.allow_destructive
+            and job.result == json.dumps(final, sort_keys=True)
+            and final["packet"] == packet,
+            "C++ job or result drift",
+        )
+        team = team_cpp.NativeTeam(
+            root, job, run, packet, *team_cpp.pinned(root, job, run, packet, live=False)
+        )
+        p.require(
+            team.replay() == "close" and outcome(team, final["hold"]) == final,
+            "incomplete native qualification",
+        )
+        return team, final
     p.require(
         job
         and job.status == "done"
@@ -56,7 +85,7 @@ def restore(entry):
         and manifest["context"] == str(ctx)
         and spec["root"] == str(root)
         and re.fullmatch(r"[0-9a-f]{40,64}", spec["head"])
-        and spec["protocol_team"] == 1
+        and spec["protocol_team"] in (1, 2)
         and manifest["models"] == s.MODELS,
         "team job or manifest drift",
     )
@@ -79,15 +108,18 @@ def restore(entry):
         files[path] = p.git(root, "show", spec["head"] + ":" + path).decode()
     p.require(
         manifest["inputs"] == {k: p.sha(v) for k, v in files.items()}
-        and blob(run / "initial.txt", manifest["initial"])
-        == s.context(
-            job.prompt, files, spec["sources"], [], "Locate the affected functions."
-        )[0],
+        and blob(run / "initial.txt", manifest["initial"]) == initial(spec, files),
         "frozen source changed",
     )
     team = Team(root, job, run, packet, spec, files, base)
+    p.require(team.replay() == "close", "unreviewed team job")
+    boundary = (
+        boundary_review(team, receipt=final["boundary"])
+        if "boundary" in final
+        else None
+    )
     p.require(
-        team.replay() == "close" and outcome(team, final["hold"]) == final,
+        outcome(team, final["hold"], boundary) == final,
         "unconfirmed team result",
     )
     return team, final
@@ -114,6 +146,7 @@ def assignment(entry):
             digest=p.sha(p.encode(receipt)),
         )
     return dict(
+        **({"boundary": final["boundary"]} if "boundary" in final else {}),
         id=entry["id"],
         team=team.job.id,
         project=str(team.root),
@@ -136,6 +169,8 @@ def assignment(entry):
 def scorecard(cohort):
     schedule_rows(cohort)
     rows = [assignment(row) for row in cohort]
+    seeded = {row["review"].get("seeded", False) for row in rows}
+    p.require(len(seeded) == 1, "report seeded qualifications separately")
     prompts = {
         (r["project"], p.read(Path(r["artifacts"]) / "manifest.json")["initial"])
         for r in rows
@@ -179,6 +214,7 @@ def scorecard(cohort):
         for actor in s.MODELS
     }
     return dict(
+        **({"qualification": "seeded-cpp-headers"} if True in seeded else {}),
         assignments=len(rows),
         models=s.MODELS,
         actors=by_actor,
@@ -186,3 +222,69 @@ def scorecard(cohort):
         rows=rows,
         applied=False,
     )
+
+
+def boundary_review(team, *, tests=None, receipt=None):
+    """Evaluate a final owner suite once. Offline scoring reads only the pinned proof."""
+    from .team_repair import check_result
+
+    p.require(
+        team.spec["protocol_team"] == 2,
+        "boundary checks require a Python navigation job",
+    )
+    path = team.run / "boundary.json"
+    if tests is not None and path.exists():
+        # A close can stop after publishing proof but before committing its outcome.
+        # Allow pickup of the same suite only, then verify it by rerunning both snapshots.
+        p.require(
+            path.resolve() == path and p.read(path)["tests"] == tests,
+            "boundary suite changed",
+        )
+    if tests is not None:
+        p.require(0 < len(tests.encode()) <= 65536, "invalid boundary suite")
+
+        def run(files, phase):
+            return p.check(
+                team.root, {**files, p.REGRESSION: tests}, p.REGRESSION, phase
+            )
+
+        data = dict(
+            packet=team.packet,
+            review=team.tip,
+            tests=tests,
+            original=run(team.original, "baseline"),
+            candidate=run(team.active, "candidate"),
+        )
+    else:
+        data = json.loads(blob(path, receipt["sha256"]), object_pairs_hook=p.unique)
+
+    p.require(
+        data["packet"] == team.packet and data["review"] == team.tip,
+        "boundary input drift",
+    )
+    baseline = data["original"]
+    result = data["candidate"]
+    for item in (baseline, result):
+        check_result(item, baseline)
+    p.require(baseline["failed"], "boundary suite must detect the original defect")
+    summary = dict(
+        sha256=p.sha(p.encode(data)),
+        tests=len(result["names"]),
+        before=baseline["failed"],
+        after=result["failed"],
+    )
+    if tests is not None:
+        if path.exists():
+            existing = p.read(path)
+            for phase in ("original", "candidate"):
+                for key in ("names", "failed", "status", "returncode"):
+                    p.require(
+                        data[phase][key] == existing[phase][key], "boundary rerun drift"
+                    )
+            p.require(existing["tests"] == tests, "boundary suite changed")
+            summary["sha256"] = p.sha(p.encode(existing))
+            return boundary_review(team, receipt=summary)
+        p.publish(path, p.encode(data))
+    else:
+        p.require(summary == receipt, "boundary result drift")
+    return summary
