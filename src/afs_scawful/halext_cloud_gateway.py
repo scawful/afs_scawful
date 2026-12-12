@@ -11,10 +11,13 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import urllib.error
 import urllib.parse
 import urllib.request
+
+if TYPE_CHECKING:
+    from fastapi import Request
 
 from .halext_cloud_gateway_core import (
     DEFAULT_MODEL_SPECS,
@@ -403,7 +406,7 @@ class HalextCloudGateway:
                     identity_error = f"{label} hostd is not configured"
                 else:
                     try:
-                        inventory = await asyncio.to_thread(fetch_inventory)
+                        inventory = await asyncio.to_thread(fetch_inventory, models)
                         host = str(inventory.get("host") or "").strip() or None
                         raw_hashes = inventory.get("model_sha256") or {}
                         if isinstance(raw_hashes, dict):
@@ -816,14 +819,17 @@ def _windows_host_request(method: str, path: str, payload: dict[str, Any] | None
     return _windows_hostd_client().request_hostd_json(path, method=method, payload=payload)
 
 
-def _windows_model_identity_payload() -> dict[str, Any]:
-    """Fetch independently measured hashes for the Windows LM Studio catalog."""
+def _windows_model_identity_payload(model_key: str | None = None) -> dict[str, Any]:
+    """Ask Hostd to hash just the offered model on a single-model upstream."""
+    path = "/v1/lmstudio/models?include_sha256=true"
+    if model_key:
+        path += "&" + urllib.parse.urlencode({"model_key": model_key})
     timeout = float(os.environ.get("HALEXT_WINDOWS_HOSTD_IDENTITY_TIMEOUT", "180"))
     return WindowsHostClient(
         hostd_url=_windows_hostd_base_url(),
         token=_windows_hostd_token() or None,
         timeout=timeout,
-    ).request_hostd_json("/v1/lmstudio/models?include_sha256=true")
+    ).request_hostd_json(path)
 
 
 def _eva02_hostd_base_url() -> str:
@@ -846,8 +852,16 @@ def _eva02_model_identity_payload() -> dict[str, Any]:
 
 # Providers whose lanes pin sha256: (configured?, fetch inventory, label). Others report no identity.
 _IDENTITY_SOURCES: dict[str, tuple[Any, Any, str]] = {
-    "lmstudio_win": (_windows_hostd_is_configured, lambda: _windows_model_identity_payload(), "Windows"),
-    "lmstudio_eva02": (lambda: bool(_eva02_hostd_base_url()), lambda: _eva02_model_identity_payload(), "eva-02"),
+    "lmstudio_win": (
+        _windows_hostd_is_configured,
+        lambda models: _windows_model_identity_payload(models[0] if len(models) == 1 else None),
+        "Windows",
+    ),
+    "lmstudio_eva02": (
+        lambda: bool(_eva02_hostd_base_url()),
+        lambda _models: _eva02_model_identity_payload(),
+        "eva-02",
+    ),
 }
 
 

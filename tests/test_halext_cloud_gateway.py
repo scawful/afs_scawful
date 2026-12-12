@@ -92,7 +92,7 @@ def test_windows_provider_availability_includes_independent_model_identity(monke
     monkeypatch.setenv("HALEXT_WINDOWS_HOSTD_URL", "http://127.0.0.1:8766")
     monkeypatch.setattr(
         "afs_scawful.halext_cloud_gateway._windows_model_identity_payload",
-        lambda: {
+        lambda model_key: {
             "host": "Medical-Mechanica",
             "model_sha256": {"qwen35-curated-masked": sha},
         },
@@ -1239,3 +1239,35 @@ def test_chat_raises_instead_of_dispatching_a_dead_id_when_nothing_is_live(monke
     with pytest.raises(ModelUnavailableError):
         asyncio.run(gateway.chat(_chat_request("scawfulbot-qwen35"), gateway._access_profiles[0]))
     assert calls == [], "a dead lane must reach no provider at all"
+
+
+def test_single_windows_model_limits_identity_scope(monkeypatch):
+    import afs_scawful.halext_cloud_gateway as gw
+    paths = []
+    key = "local/model+variant"
+    offered = [key]
+
+    class Client:
+        async def list_models(self):
+            return offered
+
+    class FakeHost:
+        def __init__(self, **kwargs):
+            pass
+
+        def request_hostd_json(self, path):
+            paths.append(path)
+            return {"host": "Medical-Mechanica", "model_sha256": {key: "a" * 64}}
+
+    monkeypatch.setattr(gw, "WindowsHostClient", FakeHost)
+    monkeypatch.setenv("HALEXT_WINDOWS_HOSTD_URL", "http://127.0.0.1:8766")
+    gateway = HalextCloudGateway()
+    gateway._clients = {"lmstudio_win": Client()}
+    first = asyncio.run(gateway._provider_models("lmstudio_win"))
+    assert first.model_sha256[key] == "a" * 64
+    offered.append("other")
+    asyncio.run(gateway._provider_models("lmstudio_win"))
+    assert paths == [
+        "/v1/lmstudio/models?include_sha256=true&model_key=local%2Fmodel%2Bvariant",
+        "/v1/lmstudio/models?include_sha256=true",
+    ]

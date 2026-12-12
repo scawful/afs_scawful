@@ -504,12 +504,23 @@ def create_app(*, token: str | None = None):
     def lmstudio_models(
         lms_path: str | None = None,
         include_sha256: bool = False,
+        model_key: str | None = None,
     ) -> dict[str, object]:
-        models = (
-            lmstudio.available_models_with_identity(lms_path=lms_path)
-            if include_sha256
-            else lmstudio.available_models(lms_path=lms_path)
-        )
+        if model_key is not None:
+            # Restrict the indexed rows before opening any GGUF. Never use caller input as a path.
+            matches = [
+                row for row in lmstudio.available_models(lms_path=lms_path)
+                if model_key and model_key in lmstudio.loaded_model_lookup_keys(row)
+            ]
+            models = matches if len(matches) == 1 else []
+            if include_sha256:
+                models = [lmstudio.model_with_file_identity(row) for row in models]
+        else:
+            models = (
+                lmstudio.available_models_with_identity(lms_path=lms_path)
+                if include_sha256
+                else lmstudio.available_models(lms_path=lms_path)
+            )
         return {
             "host": platform.node(),
             "lms_path": lmstudio.resolve_lms_path(lms_path),
