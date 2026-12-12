@@ -578,3 +578,32 @@ def test_review_detects_new_native_failure_without_weakening_replay(trap, drift)
         assert review["status"] == "regression"
         assert bool(review.get("invalid_on_review")) == trap
         assert review["probe_mismatches"] == ([] if trap else [5])
+
+
+@pytest.mark.parametrize("protocol", [6, 7])
+def test_recovery_keeps_untried_first_reads_before_retries(protocol):
+    spec = dict(protocol_team=protocol, recover_provisional=True)
+    team = t.Team(None, None, None, "pin", spec, {}, dict(failed=["x"]))
+    team.provisional = ["1", "2"]
+    team.selected = ["2", "3"]
+    team.locked = ["2"]
+    team.attempts = [dict(key="3")]
+    assert team.edit_queue(False) == ["3"]
+    team.locate = lambda recovery: setattr(team, "selected", ["4"])
+    assert team.edit_queue(True) == ["4", "1", "3"]
+    team.selected = ["2", "3"]
+    team.attempts.append(dict(key="1"))
+    assert team.edit_queue(True) == ["4", "3"]
+    team.selected = ["2", "3"]
+    team.attempts.clear()
+    del spec["recover_provisional"]
+    assert team.edit_queue(True) == ["4", "3"]
+
+
+def test_recovery_deduplicates_provisional_selection():
+    spec = dict(protocol_team=6, recover_provisional=True)
+    team = t.Team(None, None, None, "pin", spec, {}, dict(failed=["x"]))
+    team.provisional = ["1", "2"]
+    team.selected = ["3", "4"]
+    team.locate = lambda recovery: setattr(team, "selected", ["1", "3"])
+    assert team.edit_queue(True) == ["1", "3", "2", "4"]

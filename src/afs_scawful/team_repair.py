@@ -478,11 +478,20 @@ class Team:
             if self.protected:
                 event["hint"] = feedback.failed_checks(result, self.failed, self.spec)
 
-    def repair(self, recovery):
-        preferred = [k for k in self.selected if k not in self.locked]
-        if recovery or not preferred:
+    def edit_queue(self, recovery):
+        """Try the recovery coder's picks, then untried leads before retries."""
+        prior = [k for k in self.selected if k not in self.locked]
+        if recovery or not prior:
             self.locate(True)
-        queue = list(dict.fromkeys(self.selected + preferred))
+        backups = []
+        if recovery and self.guided and self.spec.get("recover_provisional") is True:
+            seen = set(self.locked).union(a["key"] for a in self.attempts)
+            backups = [k for k in self.provisional if k not in seen]
+        order = dict.fromkeys(self.selected + backups + prior)
+        return [k for k in order if k not in self.locked]
+
+    def repair(self, recovery):
+        queue = self.edit_queue(recovery)
         if not queue:
             return
         # Reserve one retry for a failed edit. Never send a locked function.
@@ -799,6 +808,7 @@ def execute(args):
             extra.update(
                 protocol_team=6,
                 name_helper=True,
+                recover_provisional=True,
                 lead=args.lead,
                 explorer=extra.get("explorer", "signatures"),
             )

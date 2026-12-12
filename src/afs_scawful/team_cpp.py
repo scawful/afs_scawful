@@ -292,10 +292,7 @@ class NativeTeam(Team):
         return candidate
 
     def repair(self, recovery):
-        prior = [k for k in self.selected if k not in self.locked]
-        if recovery or not prior:
-            self.locate(True)
-        queue = list(dict.fromkeys(self.selected + prior))
+        queue = self.edit_queue(recovery)
         while queue and self.failed and len(self.calls) < 4:
             k = queue.pop(0)
             if k in self.locked:

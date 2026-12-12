@@ -106,7 +106,7 @@ def prepare(root, exercise, created_by, *, lead=None):
         verifier=team_gate.digest(Path(u.__file__)),
     )
     if lead is not None:
-        spec.update(protocol_team=7, lead=lead)
+        spec.update(protocol_team=7, lead=lead, recover_provisional=True)
     return cpp.publish(root, created_by, spec, baseline, _inputs(u))
 
 
