@@ -38,6 +38,10 @@ def test_refuse_unverified_edits(source, window, body):
 
 @pytest.fixture
 def queued(tmp_path, monkeypatch):
+    return make_queued(tmp_path, monkeypatch)
+
+
+def make_queued(tmp_path, monkeypatch):
     repo = tmp_path / "project"
     ctx = repo / ".context"
     (ctx / "items").mkdir(parents=True)

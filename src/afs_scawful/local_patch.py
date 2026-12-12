@@ -182,6 +182,8 @@ Return only a JSON object with exactly two string fields "old" and "new".
 old is one complete unique line from Editable lines, including all leading spaces and no newline.
 new is 1 to 6 complete replacement lines, including indentation and no final newline.
 For insertion repeat the anchor line in new. Encode line breaks as JSON escapes.
+Only the chosen line is replaced. All surrounding code remains, including the next line.
+Keep the change minimal. Do not repeat neighboring statements or add unrelated behavior.
 Do not return a filename, Markdown, a test or an explanation."""
     require(
         len(body) <= 8000 and 0 < len(editable.splitlines()) <= 20,
@@ -537,6 +539,10 @@ def refresh(root, job, run):
     return current, body, files
 
 
+class RejectedEdit(ValueError):
+    """An attributable model failure, distinct from a broken verifier or dispatch."""
+
+
 def propose(args, root, job, run):
     manifest, body, files = refresh(root, job, run)
     require(args.packet_sha256 == sha(encode(manifest)), "wrong packet digest")
@@ -551,9 +557,22 @@ def propose(args, root, job, run):
         refresh(root, owner(root, job.id), run)[0] == manifest,
         "job changed during operation",
     )
-    _, diff = edit(
-        files[job.scope], job.scope, manifest["plan"]["lines"], raw["content"]
-    )
+    try:
+        _, diff = edit(
+            files[job.scope], job.scope, manifest["plan"]["lines"], raw["content"]
+        )
+    except SyntaxError as exc:
+        raise RejectedEdit(
+            "Invalid Python syntax. Check indentation and surrounding blocks."
+        ) from exc
+    except ValueError as exc:
+        hints = {
+            "invalid replacement lines": "Use 1 to 6 changed lines without a final newline or control characters.",
+            "stale, ambiguous or out-of-scope line": "Copy the unique editable line into old exactly, including its spaces.",
+        }
+        raise RejectedEdit(
+            hints.get(str(exc), "Return only a JSON object with old and new strings.")
+        ) from exc
     publish(run / "proposal.diff", diff)
     return dict(
         status="needs_review",
@@ -564,7 +583,8 @@ def propose(args, root, job, run):
     )
 
 
-def verify(args, root, job, run):
+def verify(args, root, job, run, *, screen_only=False):
+    require(not (screen_only and args.close), "screening cannot close a job")
     manifest, _, files = refresh(root, job, run)
     packet = sha(encode(manifest))
     require(packet == args.packet_sha256, "packet differs from approved digest")
@@ -612,9 +632,17 @@ def verify(args, root, job, run):
     candidate = {**files, job.scope: changed}
     after = check(root, candidate, plan["test"], "candidate")
     publish(attempt / "candidate.json", encode(after))
+    require(after["names"] == before["names"], "candidate changed test selection")
+    if after["returncode"] == 1 and after["status"] == "failed" and after["failed"]:
+        original = set(before["failed"])
+        remaining = len(original.intersection(after["failed"]))
+        introduced = len(after["failed"]) - remaining
+        raise RejectedEdit(
+            f"{remaining} of {len(original)} original failures remain. "
+            f"{introduced} previously passing checks regressed. Preserve existing behavior."
+        )
     require(
-        after["names"] == before["names"]
-        and after["returncode"] == 0
+        after["returncode"] == 0
         and after["status"] == "passed"
         and after["failed"] == [],
         "candidate failed or changed test selection",
@@ -625,7 +653,7 @@ def verify(args, root, job, run):
     )
     receipt = dict(
         job=job.id,
-        status="verified_proposal",
+        status="needs_review" if screen_only else "verified_proposal",
         applied=False,
         head=manifest["head"],
         source=job.scope,
@@ -641,7 +669,9 @@ def verify(args, root, job, run):
         artifacts=str(run),
         verification=attempt.name,
     )
-    publish(attempt / "verified.json", encode(receipt))
+    publish(
+        attempt / ("screened.json" if screen_only else "verified.json"), encode(receipt)
+    )
     if args.close:
         context = project_context(root)
         require(
@@ -661,8 +691,16 @@ def register_parsers(subparsers):
     )
     parser.set_defaults(func=run_command)
     parser.add_argument("--project", type=Path, default=Path.cwd())
-    parser.add_argument("--job", help="Required for prepare, propose and verify")
+    parser.add_argument("--job", help="Required for prepare, propose, loop and verify")
     phases = parser.add_subparsers(dest="phase", required=True)
+    loop = phases.add_parser(
+        "loop",
+        help="Try bounded private Gemma edits and sandbox checks, stopping for final review",
+    )
+    loop.add_argument("--packet-sha256", required=True)
+    loop.add_argument("--max-attempts", type=int, choices=(1, 2, 3, 4), default=3)
+    loop.add_argument("--confirm-mm-gpu", action="store_true", required=True)
+    loop.add_argument("--allow-sandbox-checks", action="store_true", required=True)
     scores = phases.add_parser(
         "scorecard",
         help="Check recorded AFS jobs offline and report first attempts and retries",
@@ -731,6 +769,12 @@ def run_command(args):
         job = owner(root, args.job)
         run = STATE / job.id
         require(run.resolve() == run, "linked state directory")
+        if args.phase == "loop":
+            from .patch_retry import run_loop
+
+            result = run_loop(args, root, job, run)
+            print(encode(result), end="")
+            return 0 if result["status"] == "needs_review" else 2
         result = {"prepare": prepare, "propose": propose, "verify": verify}[args.phase](
             args, root, job, run
         )
