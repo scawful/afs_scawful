@@ -240,5 +240,44 @@ def test_symbol_exchange_has_no_unselected_bodies(discovery):
     args.hold = None
     e.review(args, root, job, run)
     row = scores.scorecard([dict(id="A", job=job.id, project=str(root))])["rows"][0]
-    assert row["protocol"] == 2
+    assert row["protocol"] == 3
     assert row["edited_functions"] == ["a.py:first", "b.py:second"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "src/pkg/a.py:first",
+        "pkg.a.first",
+        "a.first",
+        "src/pkg/a.py first",
+        "src/pkg/a.py::first",
+    ],
+)
+def test_qualified_symbol_resolution_is_catalog_only(name):
+    items = e.catalog(
+        {"src/pkg/a.py": FILES["a.py"], "b.py": FILES["b.py"]}, ["src/pkg/a.py", "b.py"]
+    )
+    assert e.paired_action(name, "second", items, [], 3) == ("read", "2 1")
+    assert (
+        e.paired_action("../other/a.py:first", "second", items, [], 3)[0] == "invalid"
+    )
+    assert (
+        e.paired_action("src/pkg/a.py:second", "second", items, [], 3)[0] == "invalid"
+    )
+
+
+def test_noop_context_is_removed_but_insertions_survive():
+    items = e.catalog(FILES, FILES)
+    _, arg = e.paired_action(
+        "patch",
+        "2|    return 0\n4|    if ok:\n4|        return 2\n4|    return 0",
+        items,
+        ["1", "2"],
+        3,
+    )
+    assert arg == "4|if ok:\n4|    return 2\n4|return 0"
+    good, note = e.assess(
+        FILES, items, ["1", "2"], "2|if True: return 1", set(), {}, None, 3
+    )
+    assert not good and "condition" in note

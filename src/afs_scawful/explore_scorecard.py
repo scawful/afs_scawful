@@ -119,7 +119,9 @@ def audit(root, job, run, session):
                 checked.extend(changed)
                 return candidate
 
-            ok, note = e.assess(files, items, opened, arg, seen, base, evaluate)
+            ok, note = e.assess(
+                files, items, opened, arg, seen, base, evaluate, spec.get("protocol", 1)
+            )
             attempted.update(checked)
             if checked:
                 tested += 1
