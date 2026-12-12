@@ -94,7 +94,7 @@ def project_context(root):
     return context
 
 
-def owner(root, job_id):
+def owner(root, job_id, *, agent=AGENT):
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job_id), "invalid job id")
     require(
         Path(git(root, "rev-parse", "--show-toplevel").decode().strip()) == root,
@@ -106,13 +106,13 @@ def owner(root, job_id):
     require(
         job
         and job.status == "running"
-        and job.assigned_to == AGENT
+        and job.assigned_to == agent
         and not job.allow_destructive,
-        "need a running non-destructive Gemma job",
+        f"need a running non-destructive job for {agent}",
     )
     require(
         claim
-        and claim.claimant == AGENT
+        and claim.claimant == agent
         and claim.status == "claimed"
         and datetime.fromisoformat(claim.lease_until) > datetime.now(timezone.utc),
         "missing or expired AFS claim",
@@ -308,7 +308,7 @@ def infer(body):
     )
 
 
-def check(root, files, test, phase):
+def check(root, files, test, phase, *, observations=False):
     """Run only the owner-selected pytest files with the installed AFS broker."""
     python = root / ".venv/bin/python"
     if root == ORACLE:
@@ -374,6 +374,7 @@ def check(root, files, test, phase):
             "--color=no",
             "--tb=short",
             "-q",
+            *(["-o", "junit_family=legacy"] if observations else []),
             "--junitxml",
             str(xml),
             *([test] if test and test != REGRESSION else []),
@@ -455,6 +456,20 @@ def check(root, files, test, phase):
                 k: result[k]
                 for k in ("status", "returncode", "request_hash", "duration_seconds")
             },
+            **(
+                {
+                    "observations": {
+                        name: [
+                            prop.get("value")
+                            for prop in case.findall("properties/property")
+                            if prop.get("name") == "afs_control"
+                        ]
+                        for name, case in zip(names, cases)
+                    }
+                }
+                if observations
+                else {}
+            ),
             "names": sorted(names),
             "failed": sorted(failures),
             "output": result["stdout"] + result["stderr"],
@@ -711,6 +726,9 @@ def register_parsers(subparsers):
     from .patch_explore import register
 
     register(phases)
+    from .syntax_repair import register_pair
+
+    register_pair(phases)
     loop = phases.add_parser(
         "loop",
         help="Try bounded private Gemma edits and sandbox checks, stopping for final review",
@@ -727,7 +745,7 @@ def register_parsers(subparsers):
         "--cohort",
         type=Path,
         required=True,
-        help="JSON list of assignments with id, project, jobs",
+        help="JSON list with id, project and jobs, job or pair",
     )
     prep = phases.add_parser(
         "prepare", help="Reproduce owner-authored failures and inspect the exact prompt"
@@ -787,14 +805,42 @@ def run_command(args):
                     for row in cohort
                 )
             )
-            if args.phase == "explore-scorecard" or discovery:
+            if (
+                args.phase == "scorecard"
+                and isinstance(cohort, list)
+                and cohort
+                and all(
+                    isinstance(row, dict) and set(row) == {"id", "project", "pair"}
+                    for row in cohort
+                )
+            ):
+                from .repair_scorecard import scorecard
+            elif args.phase == "explore-scorecard" or discovery:
                 from .explore_scorecard import scorecard
             else:
                 from .patch_scorecard import scorecard
             print(encode(scorecard(cohort)), end="")
             return 0
+        if args.phase == "syntax-reserve":
+            from .repair_job import reserve
+
+            require(args.job is None, "reserve creates a new job")
+            print(
+                encode(
+                    reserve(
+                        args.project.resolve(strict=True), args.spec, args.created_by
+                    )
+                ),
+                end="",
+            )
+            return 0
         require(args.job, "--job required")
         root = args.project.resolve(strict=True)
+        if args.phase.startswith("syntax-"):
+            from .syntax_repair import execute
+
+            print(encode(execute(args, root)), end="")
+            return 0
         job = owner(root, args.job)
         run = STATE / job.id
         require(run.resolve() == run, "linked state directory")

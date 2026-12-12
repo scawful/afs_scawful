@@ -1,6 +1,6 @@
-# Verify a Gemma patch with AFS
+# Verify local Python repairs with AFS
 
-Use this for one small Python bug with a known failing assertion. An owner chooses the file and writes the regression. Gemma 12B on Medical-Mechanica proposes one edit. AFS on the Mac runs the original and the proposed code in separate temporary directories. A successful job leaves a reviewed diff and a test receipt. The project owner decides whether to land it.
+For a matched two-model investigation, use [section 7](#7-compare-multi-function-repairs). Start here for one small Python bug with a known failing assertion. An owner chooses the file and writes the regression. Gemma 12B on Medical-Mechanica proposes one edit. AFS on the Mac runs the original and the proposed code in separate temporary directories. A successful job leaves a reviewed diff and a test receipt. The project owner decides whether to land it.
 
 ## 1. Prepare the project and claim a job
 
@@ -41,7 +41,7 @@ Only the named regression assertions may fail. Inspect the exact prompt for sens
 
 ## 3. Choose a single request or a bounded loop
 
-This is the only GPU step. Confirm MM availability and authorization. The SSH alias `medical-mechanica` must already work with a known host key. The private gateway from `scripts/local_inference.py` must serve `POST /patch` on MM loopback port 18766. It accepts one Gemma request with the AFS chat and patch headers, refuses browser origins and uses a strict JSON response format. The client checks the 400 W ceiling, temperature, memory and competing profiles. It checks the loaded LM Studio instance against `gemma-4-12b-it-qat` on port 18767. That identifies the serving model by key only.
+For a known-line repair, this is the GPU step. Confirm MM availability and authorization. The SSH alias `medical-mechanica` must already work with a known host key. The private gateway from `scripts/local_inference.py` must serve `POST /patch` on MM loopback port 18766. It accepts one Gemma request with the AFS chat and patch headers, refuses browser origins and uses a strict JSON response format. The client checks the 400 W ceiling, temperature, memory and competing profiles. It checks the loaded LM Studio instance against `gemma-4-12b-it-qat` on port 18767. That identifies the serving model by key only.
 
 ### Single request
 
@@ -176,3 +176,61 @@ afs local-patch explore-scorecard --cohort "$COHORT"
 ```
 
 The ordinary `afs local-patch scorecard --cohort "$COHORT"` entry point also detects this single-job format. Keep both the interrupted job and any later recovery in the evidence. If a long response coincided with a gateway failure, first check the gateway health, lease and last response. On a new job only, `survey --compact` keeps the initial symbol-selection request and asks for shorter edits, with a 900-character replacement limit. Compare the inputs before dispatch. Label a compact recovery separately. Do not count an interrupted request as a tested patch.
+
+## 7. Compare multi-function repairs
+
+Use this workflow to measure how well two local models diagnose the same issue. AFS keeps each candidate separate and only publishes a proposal. It does not apply edits to the project. The project owner decides whether to land a reviewed proposal.
+
+### Reserve the assignment
+
+Use the Mac runtime and extension settings from section 1. Start at the target Git root. Prepare a case as in section 6, with at least two independent failing tests and a passing control. Add `probe_domain` describing a JSON input that should preserve existing behavior, and a known-valid `probe_seed` value. Supply an independent pytest module in `AUDIT` and a Python module defining `observe(value)` in `PROBE`. They share a module namespace. Reject out-of-domain inputs with `ValueError` and return deterministic JSON for valid inputs. Check narrow bounds before allocation or iteration. All three test files are trusted owner code. Use synthetic fixtures and keep them outside the checkout.
+
+```sh
+afs local-patch --project "$PWD" syntax-reserve \
+  --spec "$SPEC" --created-by "$USER"
+```
+
+Save the returned `id` as `JOB`. The command obtains a two-hour lease and publishes the job directly in the running state for `afs-local-pair`. A generic background worker can take a task between separate create and claim commands. This adapter uses the installed AFS writer and lock. Run the reservation tests after changing the core runtime.
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" syntax-prepare \
+  --spec "$SPEC" --regression "$REGRESSION" --audit "$AUDIT" --probe "$PROBE"
+RUN="$HOME/.local/state/afs/local-patches/$JOB"
+cat "$RUN/initial.txt"
+```
+
+Review the scope, all potentially visible bodies, the exact initial prompt and the probe domain before authorizing private MM inference. Save the returned `packet` as `PACKET`. The manifest pins the source revision, input hashes, tests, initial prompt, formatter version, speakers and limits. A changed claim or input stops dispatch.
+
+### Compare on MM
+
+Coordinate the compute window first. Both solvers have the same system instruction, a zero temperature request, reasoning set to none and 1,536 output tokens per turn. The client holds the MM GPU lease for each request. Relay selects an idle private profile on loopback port 18766 with a short readiness request when needed. The client checks the active LM Studio instance on MM before and after each completion on loopback port 18767. The recorded key identifies the serving profile. It cannot attest the weights. Keep private inference available and the 400 W cap intact.
+
+```sh
+for PROFILE in gemma12 devstral
+do
+  afs local-patch --project "$PWD" --job "$JOB" syntax-run \
+    --profile "$PROFILE" --packet-sha256 "$PACKET" \
+    --confirm-mm-gpu --allow-sandbox-checks || break
+done
+```
+
+Both models start from the same index. They can open two to four functions per read. Each gets six turns, including reads, and at most four edit attempts. A turn can replace up to three nonoverlapping expressions in one function. AFS checks the syntax tree before and after formatting. These checks restrict edits. The Mac sandbox isolates execution. AFS applies the accumulated diff in scratch space and repeats all selected tests. It retains an edit only when the set of failing test IDs strictly shrinks. Changing a previously passing result causes rollback. An incomplete or interrupted submission never earns a pass. Preserve the entire job and inspect its owner and last receipt before reserving a replacement.
+
+### Challenge the proposals
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" syntax-audit \
+  --packet-sha256 "$PACKET" --confirm-mm-gpu --allow-sandbox-checks
+```
+
+Granite sees the behavioral report, bounded anonymous diff excerpts and input contract. Its response supplies JSON data only. AFS filters duplicates and tries a second time if the first set has fewer than five usable examples. The verifier runs the same inputs through the original and each retained change. It reproduces the original failures, checks the exact remaining test IDs, runs the reserved assertions, compares probe fingerprints and checks for new Ruff findings. Five distinct valid generated examples plus the seed are required for eligibility. A behavior change on previously valid inputs blocks a proposal. A nonempty diagnostic count, baseline probe error or insufficient coverage holds a complete fix. These examples sample the specified behavior and cannot prove general correctness.
+
+Inspect each available `$RUN/<profile>/proposal.diff`, its surrounding code, and `$RUN/review/` before saving the returned review `digest` as `REVIEW`. Add `--hold-gemma12 'reason'` or `--hold-devstral 'reason'` for any eligible change that still needs work.
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" syntax-close \
+  --packet-sha256 "$PACKET" --reviewed-sha256 "$REVIEW"
+afs local-patch scorecard --cohort "$COHORT"
+```
+
+The cohort is a JSON array with one object per pair, for example `[{"id":"A1","project":"/absolute/project","pair":"job-id"}]`. Offline replay uses Git objects, the same formatter and the bound receipts. It issues no model requests and runs no candidate code. Preserve the original job, Git objects and local artifacts. Report completed tests, review outcomes, partial repairs and transport failures separately. The reported median sums completion request times per assignment and excludes activation, preflight and sandbox time.

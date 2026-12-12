@@ -379,9 +379,9 @@ def build(files, items, opened, arg):
     return changed, diff
 
 
-def snapshot(root, job, spec, regression):
+def snapshot(root, job, spec, regression, *, scope_name=SCOPE):
     p.require(
-        job.scope == SCOPE
+        job.scope == scope_name
         and spec["root"] == str(root)
         and spec["head"] == p.git(root, "rev-parse", "HEAD").decode().strip()
         and spec["prompt"] == job.prompt
