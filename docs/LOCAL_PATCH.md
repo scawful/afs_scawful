@@ -39,9 +39,11 @@ cat "$RUN/prompt.txt"
 
 Only the named regression assertions may fail. Inspect the exact prompt for sensitive data and scope. The prompt contains the task, file name, selected lines and response format. The verifier keeps tests and results on the Mac. Save the returned `packet_sha256` as `PACKET` after review.
 
-## 3. Request one proposal
+## 3. Choose a single request or a bounded loop
 
 This is the only GPU step. Confirm MM availability and authorization. The SSH alias `medical-mechanica` must already work with a known host key. The private gateway from `scripts/local_inference.py` must serve `POST /patch` on MM loopback port 18766. It accepts one Gemma request with the AFS chat and patch headers, refuses browser origins and uses a strict JSON response format. The client checks the 400 W ceiling, temperature, memory and competing profiles. It checks the loaded LM Studio instance against `gemma-4-12b-it-qat` on port 18767. That identifies the serving model by key only.
+
+### Single request
 
 ```sh
 afs lease run --owner "$USER" --task "$JOB" --wait 20 mm-gpu -- \
@@ -51,7 +53,29 @@ cat "$RUN/proposal.diff"
 shasum -a 256 "$RUN/proposal.diff"
 ```
 
-Gemma supplies a unique matching line and up to six replacement lines. AFS constructs the diff. Read the code before execution, including possible side effects. Compare its digest with `patch_sha256` and set `DIFF` to the reviewed value. Never pipe a model reply into a shell. Each job allows one dispatch attempt. There is no automatic retry or hosted fallback.
+Gemma supplies a unique matching line and up to six replacement lines. AFS constructs the diff. Read the code before execution, including possible side effects. Compare its digest with `patch_sha256` and set `DIFF` to the reviewed value. Never pipe a model reply into a shell. Each job allows one dispatch attempt. This command stops after a single request.
+
+### Automatic feedback and retries
+
+Use this route only for a trusted, small Python task where the owner authorizes sandboxed pytest before final diff review. Start from the reviewed packet in step 2. Use a fresh job if you already ran `propose`. The loop acquires and releases the Mac `mm-gpu` lease itself on every request. Other machines and programs can still use the GPU, so coordinate with the other owners.
+
+```sh
+afs local-patch --project "$PWD" --job "$JOB" loop \
+  --packet-sha256 "${PACKET:?Review the prepared prompt first}" \
+  --max-attempts 3 --confirm-mm-gpu --allow-sandbox-checks
+```
+
+The budget includes the first dispatch. Three is the default and the supported range is one to four. The loop has no hosted fallback. It screens the source change for syntax, scope, new calls, unsafe statements and repeated or duplicated edits. It then runs the same original and candidate checks as step 4. This filter is a precaution for small reviewed tasks. Use the single-request route for sensitive projects, untrusted repositories or operations needing manual approval before execution.
+
+For a rejected edit, AFS records the reason, closes that attempt as failed, releases the claim and creates a new job. It checks the original Git revision, input digests, test selection and expected failures before dispatch. Feedback includes a fixed diagnostic or counts of remaining and new failures, plus a bounded copy of the prior replacement. The loop withholds the private tests, their names, assertions and console output.
+
+| Outcome | Next action |
+|---|---|
+| Exit 0, `needs_review` | Read the exact diff at `patch`. Use the **returned** `job`, `packet_sha256` and reviewed `patch_sha256` for `JOB`, `PACKET` and `DIFF` in step 4. A passing screen leaves the job running. |
+| Exit 2, `exhausted` | Review `feedback.json` under each attempt. Keep the failure on the scorecard. |
+| Exit 1, stopped | Check the lease, job and evidence before any new request. A transport error, model mismatch, stale input or broken verifier stops automatic retry. Never resend an uncertain submission. |
+
+The first job’s `loop.json` records the ordered `jobs` array after a completed loop. Each retry has a `parent.json` record. `screened.json` documents a provisional pass. Only a separate verification with the reviewed digest and `--close` can publish the final verified proposal. No stage lands the code.
 
 ## 4. Verify and record the decision
 
@@ -69,7 +93,7 @@ If a step stops, keep the evidence. For a failed dispatch, record the reason wit
 
 ## 5. Keep an engineering scorecard
 
-Keep a private JSON array outside the checkout. Give each assignment a stable ID, its absolute project root and every dispatched AFS job ID in chronological order. Include failed attempts. Record a review hold when a passing proposal needs revision. For example, a later check may reveal a regression in a case outside the original suite.
+Keep a private JSON array outside the checkout. Give each assignment a stable ID, its absolute project root and every dispatched AFS job ID in chronological order. Use the complete ordered list from `loop.json` for an automatic run. Include failed attempts. Record a review hold when a passing proposal needs revision. For example, a later check may reveal a regression in a case outside the original suite.
 
 ```json
 [

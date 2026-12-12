@@ -147,6 +147,33 @@ def inspect_attempt(root, job_id):
     return row
 
 
+def check_loop_history(root, ids):
+    """A reported automatic attempt must include its complete retry chain."""
+    for index, job_id in enumerate(ids):
+        folder = p.STATE / job_id
+        parent = folder / "parent.json"
+        if parent.exists():
+            link = p.read(parent)
+            p.require(
+                index > 0 and link == dict(first=ids[0], previous=ids[index - 1]),
+                "missing or reordered retry parent",
+            )
+        if (folder / "loop.json").exists():
+            group = p.read(folder / "loop.json")
+            p.require(
+                index == 0
+                and group["jobs"] == ids
+                and group["project"] == str(root)
+                and group["first"] == job_id
+                and len(ids) <= group["max_attempts"],
+                "incomplete automatic retry history",
+            )
+            for child in ids[1:]:
+                p.require(
+                    (p.STATE / child / "parent.json").is_file(), "missing retry parent"
+                )
+
+
 def scorecard(cohort):
     p.require(
         isinstance(cohort, list) and cohort, "expected a non-empty assignment list"
@@ -198,6 +225,7 @@ def scorecard(cohort):
                     "retry must follow a failure or review hold on the same inputs",
                 )
             attempts.append(attempt)
+        check_loop_history(root, ids)
         identity = (root, attempts[0]["source"], attempts[0]["held_out_sha256"])
         p.require(identity not in tasks, "group retries under one assignment")
         tasks.add(identity)

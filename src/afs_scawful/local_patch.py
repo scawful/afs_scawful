@@ -204,11 +204,11 @@ def edit(source, path, window, response):
         "expected only old and new strings",
     )
     old, new = data["old"], data["new"]
+    require(new != old, "unchanged proposal")
     require(
         old.strip()
         and old.splitlines() == [old]
         and new.strip()
-        and new != old
         and new.splitlines() == new.split("\n")
         and len(new.splitlines()) <= 6
         and all(c.isprintable() or c == "\n" for c in old + new),
@@ -566,9 +566,17 @@ def propose(args, root, job, run):
             "Invalid Python syntax. Check indentation and surrounding blocks."
         ) from exc
     except ValueError as exc:
+        anchor = span(
+            physical_lines(files[job.scope]), manifest["plan"]["lines"]
+        ).splitlines()
+        exact = "Copy the unique editable line into old exactly, including its spaces."
+        if len(anchor) == 1:
+            spaces = len(anchor[0]) - len(anchor[0].lstrip(" "))
+            exact += f" Its indentation is exactly {spaces} spaces. Do not escape the quotes twice."
         hints = {
+            "unchanged proposal": "The replacement is identical to the original. Change the logic to fix the reported behavior.",
             "invalid replacement lines": "Use 1 to 6 changed lines without a final newline or control characters.",
-            "stale, ambiguous or out-of-scope line": "Copy the unique editable line into old exactly, including its spaces.",
+            "stale, ambiguous or out-of-scope line": exact,
         }
         raise RejectedEdit(
             hints.get(str(exc), "Return only a JSON object with old and new strings.")

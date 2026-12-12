@@ -154,3 +154,55 @@ def test_source_drift_aborts_before_feedback(series, monkeypatch):
     assert execute([proposal(new="value = 2")]) == 1
     assert len(calls) == 1 and queue.get(run.name).status == "running"
     assert not (run / "feedback.json").exists()
+
+
+def test_diagnostics_do_not_double_escape_old_or_export_hidden_text(series):
+    _, _, _, _, calls, execute = series
+    assert execute([proposal(old=" value=0", new='value = "hello"'), proposal()]) == 0
+    assert "exactly 0 spaces" in calls[1]
+    assert " value=0" not in calls[1]
+    assert 'value = \\"hello\\"' in calls[1]
+
+
+def test_no_op_is_reported_as_unchanged(series):
+    _, _, _, _, calls, execute = series
+    assert execute([proposal(new="value = 0"), proposal()]) == 0
+    assert "identical to the original" in calls[1]
+
+
+def test_double_validation_before_existing_raise_is_rejected():
+    source = (
+        "x = obj or []\nif not isinstance(x,list):\n    raise ValueError('invalid')\n"
+    )
+    with pytest.raises(p.RejectedEdit, match="next guard"):
+        loop.screen(
+            source,
+            "source.py",
+            dict(lines="1:1"),
+            proposal(
+                old="x = obj or []",
+                new="x = obj\nif x is not None and not isinstance(x,list):\n    raise ValueError('invalid')",
+            ),
+        )
+
+
+def test_scorecard_rejects_cherry_picked_children(series):
+    root, _, run, _, _, execute = series
+    assert execute([proposal(new="value = 2"), proposal()]) == 0
+    jobs = p.read(run / "loop.json")["jobs"]
+    for sliced in (jobs[:1], jobs[1:]):
+        with pytest.raises(ValueError, match="history|parent"):
+            scores.scorecard([dict(project=str(root), jobs=sliced, id="X")])
+
+
+def test_busy_lease_stops_before_dispatch(series, monkeypatch):
+    _, _, run, _, calls, execute = series
+
+    def busy(*args, **kwargs):
+        raise loop.leases.LeaseBusy(
+            {"status": "held", "owner": "other", "path": "lock"}
+        )
+
+    monkeypatch.setattr(loop.leases, "acquire", busy)
+    assert execute([]) == 1
+    assert not calls and not (run / "dispatch.json").exists()

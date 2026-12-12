@@ -38,6 +38,15 @@ def screen(source, path, plan, content):
     new = edit["new"].splitlines()
     if any(line.rstrip() != line for line in new):
         raise p.RejectedEdit("Remove trailing whitespace on all replacement lines.")
+    if (
+        index + 2 < len(lines)
+        and lines[index + 1].lstrip().startswith("if ")
+        and new[-1].lstrip().startswith("raise ")
+        and new[-1] == lines[index + 2]
+    ):
+        raise p.RejectedEdit(
+            "The next guard already raises this error. Change the value reaching it instead of duplicating the guard."
+        )
     if (index and new[0].strip() and new[0] == lines[index - 1]) or (
         index + 1 < len(lines) and new[-1].strip() and new[-1] == lines[index + 1]
     ):
@@ -108,14 +117,25 @@ def screen(source, path, plan, content):
 def feedback(original, raw, reason):
     # Only model output and a fixed diagnostic are allowed back to MM. Never
     # serialize exceptions, assertion text, test names, stdout or local paths.
-    previous = raw["content"] if isinstance(raw.get("content"), str) else ""
+    previous = ""
+    try:
+        data = json.loads(raw["content"], object_pairs_hook=p.unique)
+        if isinstance(data, dict) and isinstance(data.get("new"), str):
+            previous = data["new"]
+    except (ValueError, TypeError, RecursionError):
+        pass
     return (
         original
         + "\nIndependent verification rejected your last edit. "
         + reason
         + "\nRevise the ORIGINAL line. Keep neighboring lines unchanged. "
-        "Return a minimal correction. Prior model output as quoted data: "
-        + json.dumps(previous[:1600], ensure_ascii=True)
+        "Return a minimal correction."
+        + (
+            " Prior replacement as quoted data: "
+            + json.dumps(previous[:1600], ensure_ascii=True)
+            if previous
+            else ""
+        )
     )
 
 
