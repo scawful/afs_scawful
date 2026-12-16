@@ -5,7 +5,7 @@ Monitors costs against thresholds and triggers alerts/actions.
 
 from __future__ import annotations
 
-import os
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -15,7 +15,7 @@ try:
 except ImportError:
     import tomli as tomllib  # type: ignore
 
-from .cost_tracker import VultrCostTracker, CostSummary
+from .cost_tracker import ESTIMATE_NOTE, RATE_WARNING, VultrCostTracker, CostSummary
 from .alerting import AlertDispatcher, Alert, AlertLevel
 
 
@@ -28,6 +28,18 @@ class BudgetConfig:
     daily_limit: float = 100.0
     monthly_warning: float = 500.0
     monthly_critical: float = 750.0
+
+    def __post_init__(self):
+        levels = (self.daily_warning, self.daily_critical, self.daily_limit)
+        if any(type(n) not in (int, float) or not math.isfinite(n) for n in levels):
+            raise ValueError("Daily thresholds must be finite dollar amounts.")
+        if not (
+            0 <= self.daily_warning <= self.daily_critical <= self.daily_limit
+            and self.daily_limit > 0
+        ):
+            raise ValueError(
+                "Set a positive daily limit and order the warning and critical amounts below it."
+            )
 
     @classmethod
     def from_toml(cls, config_path: Path) -> "BudgetConfig":
@@ -55,6 +67,10 @@ class BudgetStatus:
     daily_percent: float  # Percent of daily limit used
     status: str  # "ok", "warning", "critical", "exceeded"
     message: str
+    daily_limit: float = 100.0
+    projected_day_total: float = 0.0
+    historical_rates: bool = False
+    hourly_estimate: float = 0.0
 
 
 class BudgetEnforcer:
@@ -74,7 +90,9 @@ class BudgetEnforcer:
             self.config = BudgetConfig.from_toml(config_path)
         else:
             # Try default path
-            default_path = Path(__file__).parent.parent.parent / "config" / "budget.toml"
+            default_path = (
+                Path(__file__).parent.parent.parent / "config" / "budget.toml"
+            )
             if default_path.exists():
                 self.config = BudgetConfig.from_toml(default_path)
             else:
@@ -86,31 +104,43 @@ class BudgetEnforcer:
         # Initialize alerter
         self.alerter = alerter or AlertDispatcher()
 
-    def check_budget(self) -> BudgetStatus:
-        """Check current spending against budget limits."""
-        summary = self.tracker.get_daily_summary()
+    def check_budget(self, summary: CostSummary | None = None) -> BudgetStatus:
+        """Check the listed inventory against UTC daily thresholds."""
+        if summary is None:
+            summary = self.tracker.get_daily_summary()
         daily_cost = summary.total_cost
+        if not math.isfinite(daily_cost) or daily_cost < 0:
+            raise ValueError("Invalid daily cost estimate.")
         daily_percent = (daily_cost / self.config.daily_limit) * 100
 
         # Determine status
         if daily_cost >= self.config.daily_limit:
             status = "exceeded"
-            message = f"BUDGET EXCEEDED: ${daily_cost:.2f} >= ${self.config.daily_limit:.2f} limit"
+            message = "The estimate reached the daily limit. Review listed resources before another job."
         elif daily_cost >= self.config.daily_critical:
             status = "critical"
-            message = f"Critical: ${daily_cost:.2f} ({daily_percent:.0f}% of daily limit)"
+            message = "The estimate reached the critical threshold. Check which jobs can finish soon."
         elif daily_cost >= self.config.daily_warning:
             status = "warning"
-            message = f"Warning: ${daily_cost:.2f} ({daily_percent:.0f}% of daily limit)"
+            message = "The estimate reached the warning threshold. Check the remaining time on each job."
         else:
             status = "ok"
-            message = f"OK: ${daily_cost:.2f} ({daily_percent:.0f}% of daily limit)"
+            message = "The current estimate is below the warning threshold."
+        if (
+            status != "exceeded"
+            and summary.projected_day_total >= self.config.daily_limit
+        ):
+            message += " At the current rate, listed instances could reach the limit by midnight UTC."
 
         return BudgetStatus(
             daily_cost=daily_cost,
             daily_percent=daily_percent,
             status=status,
             message=message,
+            daily_limit=self.config.daily_limit,
+            projected_day_total=summary.projected_day_total,
+            historical_rates=summary.historical_rates,
+            hourly_estimate=summary.hourly_estimate,
         )
 
     def enforce(self, dry_run: bool = False) -> BudgetStatus:
@@ -123,6 +153,8 @@ class BudgetEnforcer:
             BudgetStatus with current state
         """
         status = self.check_budget()
+        if dry_run:
+            return status
 
         if status.status == "exceeded":
             alert = Alert(
@@ -132,10 +164,6 @@ class BudgetEnforcer:
                 cost=status.daily_cost,
             )
             self.alerter.send(alert)
-
-            if not dry_run:
-                # Trigger shutdown of all training instances
-                self._shutdown_all_instances()
 
         elif status.status == "critical":
             alert = Alert(
@@ -157,13 +185,6 @@ class BudgetEnforcer:
 
         return status
 
-    def _shutdown_all_instances(self) -> None:
-        """Trigger graceful shutdown of all training instances."""
-        # Note: This would need Vultr API delete capability
-        # For safety, we only alert - user must manually destroy
-        print("WARNING: Budget exceeded - manual intervention required")
-        print("Run: terraform destroy")
-
 
 def format_budget_status(status: BudgetStatus, config: BudgetConfig) -> str:
     """Format budget status as readable text."""
@@ -172,18 +193,20 @@ def format_budget_status(status: BudgetStatus, config: BudgetConfig) -> str:
         "AFS Budget Status",
         "=" * 50,
         "",
-        f"Daily Spending: ${status.daily_cost:.2f}",
-        f"Daily Limit:    ${config.daily_limit:.2f}",
-        f"Usage:          {status.daily_percent:.1f}%",
+        f"Estimated today UTC  ${status.daily_cost:.2f} of ${status.daily_limit:.2f} "
+        f"({status.daily_percent:.1f}%)",
+        f"Listed rate  ${status.hourly_estimate:.4f}/h",
+        f"If unchanged through midnight  ${status.projected_day_total:.2f}",
         "",
-        f"Status: {status.status.upper()}",
+        status.status.upper(),
         status.message,
         "",
-        "Thresholds:",
-        f"  Warning:  ${config.daily_warning:.2f}",
-        f"  Critical: ${config.daily_critical:.2f}",
-        f"  Limit:    ${config.daily_limit:.2f}",
+        f"Warning at ${config.daily_warning:.2f}. Critical at ${config.daily_critical:.2f}.",
+        "This command can alert you. It leaves instances running.",
+        ESTIMATE_NOTE,
     ]
+    if status.historical_rates:
+        lines.append(RATE_WARNING)
     return "\n".join(lines)
 
 

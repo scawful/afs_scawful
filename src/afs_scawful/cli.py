@@ -18,7 +18,7 @@ from .generators import (
     AsmAugmentGenerator,
     write_jsonl,
 )
-from .registry import build_dataset_registry, index_datasets, write_dataset_registry
+from .registry import build_dataset_registry, write_dataset_registry
 from .resource_index import ResourceIndexer
 from .paths import resolve_datasets_root, resolve_index_root
 from .research import (
@@ -31,22 +31,10 @@ from .research import (
     write_research_catalog,
 )
 from .sample import TrainingSample
-from .validators import default_validators, enhanced_validators
+from .validators import default_validators
 from .eval import EvalConfig, EvalPipeline
-from .integrations.ollama_client import Prompt
-from .models import (
-    list_models,
-    get_model_info,
-    deploy_to_ollama,
-    test_model_ollama,
-    test_model_python,
-    chat_with_model,
-    backup_model,
-    verify_backups,
-    print_model_status,
-)
 from .chat_harness import run_chat, load_chat_registry, build_provider
-from .cost_tracker import VultrCostTracker, format_cost_report
+from .cost_tracker import VultrCostTracker, format_cost_report, format_instance_estimates
 from .budget import BudgetEnforcer, format_budget_status
 from .dashboard import Dashboard
 from .alerting import AlertDispatcher, Alert, AlertLevel
@@ -270,155 +258,33 @@ def _research_open_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _models_list_command(args: argparse.Namespace) -> int:
-    """List all available trained models."""
-    models = list_models()
-    if not models:
-        print("No models found in models/ directory")
-        return 1
-
-    for model in models:
-        status_symbols = []
-        if model.has_lora:
-            status_symbols.append("L")
-        if model.has_merged:
-            status_symbols.append("M")
-        if model.has_gguf:
-            status_symbols.append("G")
-        if model.has_ollama:
-            status_symbols.append("O")
-
-        status = "".join(status_symbols) if status_symbols else "-"
-        print(f"{model.name}\t{model.size_gb:.1f}GB\t[{status}]\t{len(model.checkpoints)} checkpoints")
-
-    print()
-    print("Status codes: L=LoRA, M=Merged, G=GGUF, O=Ollama")
-    return 0
-
-
 def _models_status_command(args: argparse.Namespace) -> int:
-    """Show detailed status for a model."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        print()
-        print("Available models:")
-        for m in list_models():
-            print(f"  {m.name}")
-        return 1
+    """Inspect installed and loaded tags. This path never requests inference."""
+    from .model_inventory import describe, inventory
 
-    print_model_status(model)
-    return 0
-
-
-def _models_deploy_command(args: argparse.Namespace) -> int:
-    """Deploy a model to the specified target."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        return 1
-
-    if not model.has_lora:
-        print(f"Error: Model '{args.model}' has no LoRA adapters")
-        return 1
-
-    if args.target == "ollama":
-        print(f"Deploying {args.model} to Ollama (quantization: {args.quantization})...")
-        success = deploy_to_ollama(
-            args.model,
-            quantization=args.quantization,
-            skip_merge=args.skip_merge,
-            skip_gguf=args.skip_gguf,
-        )
-        if success:
-            print()
-            print(f"✓ Model deployed successfully!")
-            print(f"  Test it: afs models test {args.model}")
-            print(f"  Chat with it: afs models chat {args.model}")
-            return 0
+    try:
+        result = inventory(getattr(args, "model", None))
+    except (RuntimeError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"error": str(exc)}))
         else:
-            print("✗ Deployment failed")
-            return 1
-    else:
-        print(f"Error: Unknown target '{args.target}'")
+            print(f"{exc} Check the local service or use chat list-models --registry.")
         return 1
+    print(json.dumps(result, indent=2) if args.json else describe(result))
+    return 0 if result["loaded_state_available"] else 1
 
 
-def _models_test_command(args: argparse.Namespace) -> int:
-    """Test a deployed model."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        return 1
-
-    if args.method == "ollama":
-        if not model.has_ollama:
-            print(f"Error: Model '{args.model}' not deployed to Ollama")
-            print(f"Deploy it first: afs models deploy {args.model}")
-            return 1
-
-        print(f"Testing {args.model} with Ollama...")
-        success = test_model_ollama(args.model)
-        return 0 if success else 1
-
-    elif args.method == "python":
-        if not model.has_lora:
-            print(f"Error: Model '{args.model}' has no LoRA adapters")
-            return 1
-
-        prompt = args.prompt or "What is the SNES accumulator register?"
-        print(f"Testing {args.model} with Python CLI...")
-        print(f"Prompt: {prompt}")
-        print()
-        success = test_model_python(args.model, prompt)
-        return 0 if success else 1
-
-    else:
-        print(f"Error: Unknown test method '{args.method}'")
-        return 1
-
-
-def _models_chat_command(args: argparse.Namespace) -> int:
-    """Start interactive chat with a model."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        return 1
-
-    if not model.has_ollama:
-        print(f"Error: Model '{args.model}' not deployed to Ollama")
-        print(f"Deploy it first: afs models deploy {args.model}")
-        return 1
-
-    print(f"Starting chat with {args.model}...")
-    print("(Press Ctrl+D or type /bye to exit)")
-    print()
-    success = chat_with_model(args.model)
-    return 0 if success else 1
-
-
-def _models_backup_command(args: argparse.Namespace) -> int:
-    """Backup a model to all configured locations."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        return 1
-
-    print(f"Backing up {args.model} to all locations...")
-    success = backup_model(args.model)
-    return 0 if success else 1
-
-
-def _models_verify_command(args: argparse.Namespace) -> int:
-    """Verify model backups exist."""
-    model = get_model_info(args.model)
-    if not model:
-        print(f"Error: Model '{args.model}' not found")
-        return 1
-
-    print(f"Verifying backups for {args.model}...")
-    success = verify_backups(args.model)
-    return 0 if success else 1
+def _retired_model_command(args: argparse.Namespace) -> int:
+    """The deployment scripts and their Python wrapper were removed together."""
+    guidance = {
+        "chat": "Use chat run --model with an explicit model and project context.",
+        "test": "Use scripts/local_context.py --ask-local with a tag, project and question.",
+        "deploy": "Follow the current model-specific deployment guide. Check models list afterwards.",
+        "backup": "Use the training run manifest to select and copy the exact model artifacts.",
+        "verify": "Compare the returned files with the training manifest before promotion.",
+    }
+    print(f"Legacy models {args.models_command} is retired. {guidance[args.models_command]}")
+    return 2
 
 
 def _chat_run_command(args: argparse.Namespace) -> int:
@@ -514,18 +380,7 @@ def _cost_status_command(args: argparse.Namespace) -> int:
     """Show current running costs."""
     try:
         tracker = VultrCostTracker()
-        costs = tracker.get_instance_costs()
-
-        if not costs:
-            print("No active training instances.")
-            return 0
-
-        for cost in costs:
-            print(
-                f"{cost.instance_name}: ${cost.total_cost:.2f} "
-                f"({cost.hours_running:.1f}h @ ${cost.hourly_rate:.2f}/h) [{cost.status}]"
-            )
-        print(f"\nTotal: ${sum(c.total_cost for c in costs):.2f}")
+        print(format_instance_estimates(tracker.get_instance_costs()))
         return 0
     except Exception as e:
         print(f"Error: {e}")
@@ -856,11 +711,11 @@ def _eval_test_command(args: argparse.Namespace) -> int:
         if result.response.tokens_per_second > 0:
             print(f"Tokens/s: {result.response.tokens_per_second:.1f}")
         if result.validation.errors:
-            print(f"\nErrors:")
+            print("\nErrors:")
             for err in result.validation.errors[:5]:
                 print(f"  - {err}")
         if result.validation.details:
-            print(f"\nDetails:")
+            print("\nDetails:")
             for key, val in result.validation.details.items():
                 if isinstance(val, dict) and "score" in val:
                     print(f"  {key}: score={val['score']:.2f}")
@@ -1048,7 +903,7 @@ def _eval_live_command(args: argparse.Namespace) -> int:
 
     async def eval_prompt(prompt_text: str):
         result = await pipeline.eval_interactive(prompt_text)
-        print(f"\nResponse:")
+        print("\nResponse:")
         print(result.response.text)
         print(f"\n[{'PASS' if result.success else 'FAIL'}] "
               f"score={result.score:.2f} latency={result.response.latency_ms:.0f}ms")
@@ -1428,20 +1283,22 @@ def build_parser() -> argparse.ArgumentParser:
     chat_list_routers.set_defaults(func=_chat_list_routers_command)
 
     # Models command group
-    models_parser = subparsers.add_parser("models", help="Model deployment and management.")
+    models_parser = subparsers.add_parser("models", help="Inspect this computer’s Ollama catalog and memory.")
     models_sub = models_parser.add_subparsers(dest="models_command")
 
     # afs models list
-    models_list = models_sub.add_parser("list", help="List all trained models.")
-    models_list.set_defaults(func=_models_list_command)
+    models_list = models_sub.add_parser("list", help="List local model tags and current memory state.")
+    models_list.add_argument("--json", action="store_true")
+    models_list.set_defaults(func=_models_status_command)
 
     # afs models status <model>
     models_status = models_sub.add_parser("status", help="Show detailed model status.")
-    models_status.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
+    models_status.add_argument("model", help="An exact Ollama tag from models list")
+    models_status.add_argument("--json", action="store_true")
     models_status.set_defaults(func=_models_status_command)
 
     # afs models deploy <model>
-    models_deploy = models_sub.add_parser("deploy", help="Deploy a model to a target.")
+    models_deploy = models_sub.add_parser("deploy", help="Retired. Show the current workflow.")
     models_deploy.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
     models_deploy.add_argument(
         "--target",
@@ -1465,10 +1322,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip GGUF conversion if already done",
     )
-    models_deploy.set_defaults(func=_models_deploy_command)
+    models_deploy.set_defaults(func=_retired_model_command)
 
     # afs models test <model>
-    models_test = models_sub.add_parser("test", help="Test a deployed model.")
+    models_test = models_sub.add_parser("test", help="Retired. Show the current workflow.")
     models_test.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
     models_test.add_argument(
         "--method",
@@ -1480,33 +1337,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--prompt",
         help="Custom test prompt (for python method)",
     )
-    models_test.set_defaults(func=_models_test_command)
+    models_test.set_defaults(func=_retired_model_command)
 
     # afs models chat <model>
-    models_chat = models_sub.add_parser("chat", help="Interactive chat with a model.")
+    models_chat = models_sub.add_parser("chat", help="Retired. Show the current workflow.")
     models_chat.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
-    models_chat.set_defaults(func=_models_chat_command)
+    models_chat.set_defaults(func=_retired_model_command)
 
     # afs models backup <model>
-    models_backup = models_sub.add_parser("backup", help="Backup a model to all locations.")
+    models_backup = models_sub.add_parser("backup", help="Retired. Show the current workflow.")
     models_backup.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
-    models_backup.set_defaults(func=_models_backup_command)
+    models_backup.set_defaults(func=_retired_model_command)
 
     # afs models verify <model>
-    models_verify = models_sub.add_parser("verify", help="Verify model backups.")
+    models_verify = models_sub.add_parser("verify", help="Retired. Show the current workflow.")
     models_verify.add_argument("model", help="Model name (e.g., 7b_asm_v4)")
-    models_verify.set_defaults(func=_models_verify_command)
+    models_verify.set_defaults(func=_retired_model_command)
 
     # Cost command group
     cost_parser = subparsers.add_parser("cost", help="Cost tracking and monitoring.")
     cost_sub = cost_parser.add_subparsers(dest="cost_command")
 
     # afs cost status
-    cost_status = cost_sub.add_parser("status", help="Show current running costs.")
+    cost_status = cost_sub.add_parser("status", help="Estimate costs since deployment for listed AFS instances.")
     cost_status.set_defaults(func=_cost_status_command)
 
     # afs cost daily
-    cost_daily = cost_sub.add_parser("daily", help="Show daily cost summary.")
+    cost_daily = cost_sub.add_parser("daily", help="Estimate UTC day costs and project the cost through midnight.")
     cost_daily.set_defaults(func=_cost_daily_command)
 
     # afs cost balance
@@ -1522,11 +1379,11 @@ def build_parser() -> argparse.ArgumentParser:
     budget_check.set_defaults(func=_budget_check_command)
 
     # afs budget enforce
-    budget_enforce = budget_sub.add_parser("enforce", help="Enforce budget limits.")
+    budget_enforce = budget_sub.add_parser("enforce", help="Check the estimate and send configured alerts. Leaves servers running.")
     budget_enforce.add_argument(
         "--dry-run",
         action="store_true",
-        help="Check only, don't take action",
+        help="Show estimates without sending alerts or changing servers.",
     )
     budget_enforce.set_defaults(func=_budget_enforce_command)
 

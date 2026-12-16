@@ -1,14 +1,14 @@
 # AFS Training Budget Configuration
-# Thresholds for cost alerts and automatic actions
+# Alert thresholds for estimates of listed training instances
 
 [daily]
 # Alert when approaching these thresholds
 warning_threshold = 75.00      # Send warning alert
 critical_threshold = 90.00     # Send critical alert
-hard_limit = 100.00            # Auto-shutdown all instances
+hard_limit = 100.00            # Reports a limit breach. Does not stop or delete instances.
 
 [monthly]
-# Monthly budget tracking
+# Reserved monthly thresholds. The current check compares a UTC day only.
 warning_threshold = 500.00
 critical_threshold = 750.00
 

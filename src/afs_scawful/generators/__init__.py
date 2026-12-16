@@ -13,6 +13,10 @@ from .base import (
 
 __all__ = [
     "BaseGenerator",
+    "AsmAugmentConfig",
+    "AsmAugmentGenerator",
+    "DocSectionConfig",
+    "DocSectionGenerator",
     "GenerationResult",
     "TrainingSample",
     "clean_instruction",
@@ -23,6 +27,12 @@ __all__ = [
 ]
 
 def __getattr__(name: str):
+    if name in {"DocSectionConfig", "DocSectionGenerator"}:
+        from . import doc_sections
+        return getattr(doc_sections, name)
+    if name in {"AsmAugmentConfig", "AsmAugmentGenerator"}:
+        from . import asm_augment
+        return getattr(asm_augment, name)
     if name in {
         "CotConfig", "CotFormat", "CotGenerator", "GeminiClient", "LLMClient", "format_cot_sample",
     }:
