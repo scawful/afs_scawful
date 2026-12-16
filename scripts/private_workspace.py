@@ -52,7 +52,8 @@ SKIP = {
 SENSITIVE = re.compile(
     r"(^|[._ -])(keyfile|secrets?|tokens?|credentials?|passwords?|cookies?|auth|"
     r"session|id_rsa|id_ed25519|oauth|kubeconfig|keychain|service[-_]?account|"
-    r"client[-_]?secret|application[-_]?default[-_]?credentials)([._ -]|$)",
+    r"client[-_]?secret|application[-_]?default[-_]?credentials|companion[-_]?life[-_]?facts|"
+    r"local[-_]?paths|active[-_]?runs)([._ -]|$)",
     re.I,
 )
 HEX = re.compile(r"[0-9a-f]{64}")
