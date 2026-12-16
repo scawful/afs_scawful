@@ -100,6 +100,9 @@ def _answer_fixture(tmp_path, monkeypatch):
 
     from scripts import local_answer
 
+    monkeypatch.setattr(
+        local_answer.host_pressure, "snapshot", lambda: {"mode": "normal"}
+    )
     source = tmp_path / "sample.py"
     source.write_text('# example\napi = "/api/tags"\n')
     data = {
@@ -266,3 +269,86 @@ def test_relay_can_load_standalone_policy(tmp_path):
         cwd=tmp_path,
         check=True,
     )
+
+
+def test_skipped_lines_have_real_source_locations(tmp_path):
+    import hashlib
+    from scripts.local_answer import citations
+
+    root = tmp_path.resolve()
+    p = root / "example.py"
+    p.write_text("intro line\nomitted A\nomitted B\n\nraise Conflict()\nnovel line\n")
+    entry = dict(
+        path=p.name,
+        sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+        start=1,
+        end=6,
+        ranges=[[1, 1], [4, 6]],
+        excerpt="intro line\n… [lines 4-6]\n\nraise Conflict()\nnovel line",
+    )
+    assert [
+        x["line"] for x in citations(root, [entry], ["raise Conflict()", "novel line"])
+    ] == [5, 6]
+    assert not citations(root, [entry], ["… [lines 4-6]"])
+    assert not citations(root, [entry], ["omitted A"])
+    for invalid in ([[1, 2], [5, 6]], [[1, 1], [4, 500_000_000]], [[1, 1], [1, 3]]):
+        assert not citations(root, [{**entry, "ranges": invalid}], ["raise Conflict()"])
+
+
+def test_no_generation_if_memory_tight(tmp_path, monkeypatch):
+    from scripts import local_answer
+
+    ask, _, _, _, calls = _answer_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        local_answer.host_pressure, "snapshot", lambda: {"mode": "files"}
+    )
+    result = ask()
+    assert result["status"] == "host_busy" and result["sources"] == [
+        {"path": "sample.py", "start": 2}
+    ]
+    assert calls == ["/api/tags"]
+
+
+def test_plan_and_no_model_options(monkeypatch, capsys):
+    import json
+    import sys
+    from types import SimpleNamespace
+    import pytest
+    from scripts import local_context as policy
+
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                dict(
+                    entries=[],
+                    mode="files",
+                    packet="sources",
+                    routing={"reason": "test"},
+                )
+            ),
+        )
+
+    monkeypatch.setattr(policy.subprocess, "run", run)
+    monkeypatch.setattr(
+        policy, "host_state", lambda: {"mode": "light", "reason": "Busy."}
+    )
+    for flags in ([], ["--plan", "lookup"], ["--files-only"]):
+        monkeypatch.setattr(sys, "argv", ["lookup", *flags, "afs", "question"])
+        assert (
+            policy.main() == 0
+            and "--auto" not in calls[-1]
+            and "--local-qwen" not in calls[-1]
+        )
+    assert "Using files only" in capsys.readouterr().err
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["lookup", "--files-only", "--ask-local", "test:1", "afs", "question"],
+    )
+    with pytest.raises(SystemExit):
+        policy.main()
+    assert len(calls) == 3

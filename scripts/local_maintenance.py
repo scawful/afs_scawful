@@ -287,14 +287,19 @@ def main():
     if args.preflight is not None:
         if args.preflight < 0 or args.mm or args.full:
             parser.error("Use --preflight with a nonnegative GiB estimate only")
-        print(
-            json.dumps(
-                preflight(args.preflight, shutil.disk_usage(HOME).free, STATE), indent=2
-            )
-        )
+        report = preflight(args.preflight, shutil.disk_usage(HOME).free, STATE)
+        report["host"] = local_context.host_state()
+        print(json.dumps(report, indent=2))
         return 0
     if args.full and not args.mm:
         parser.error("--full requires --mm")
+    # Only reduce this invocation and its children. Foreground lookups keep
+    # their normal priority, and explicit full audits still run to completion.
+    if hasattr(os, "nice"):
+        try:
+            os.nice(10)
+        except OSError:
+            pass
     os.umask(0o077)
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "run.lock").open("a") as lock:

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import runpy
+import sys
 import subprocess
 from pathlib import Path
 
@@ -179,6 +181,13 @@ def plan(data: dict, work: str) -> dict:
     }
 
 
+def host_state():
+    # Relay loads this file with runpy from its own bundle under isolated Python.
+    return runpy.run_path(str(Path(__file__).with_name("host_pressure.py")))[
+        "snapshot"
+    ]()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=Path.home() / "src")
@@ -219,6 +228,12 @@ def main() -> int:
     parser.add_argument("project", nargs="?", choices=CASES)
     parser.add_argument("task", nargs="?")
     args = parser.parse_args()
+    if args.ask_local is not None and (args.files_only or args.auto or args.local_qwen):
+        parser.error(
+            "--ask-local cannot be combined with another model route or --files-only"
+        )
+    if args.plan and (args.auto or args.local_qwen):
+        parser.error("--plan performs only a file lookup")
     if args.ask_local is not None:
         if not args.ask_local.strip():
             parser.error("--ask-local requires an installed model tag")
@@ -236,6 +251,15 @@ def main() -> int:
         parser.error("--check takes no project or task")
     if not args.check and not (args.project and args.task):
         parser.error("Choose one project and a task, or use --check")
+    automatic = args.auto or not (
+        args.files_only or args.check or args.ask_local or args.plan or args.local_qwen
+    )
+    if automatic or args.local_qwen:
+        status = host_state()
+        if status["mode"] == "files" or (automatic and status["mode"] != "normal"):
+            automatic = False
+            args.local_qwen = False
+            print(status["reason"] + " Using files only.", file=sys.stderr)
     failed = False
     for name in CASES if args.check else [args.project]:
         sample, expected, _ = CASES[name]
@@ -245,7 +269,7 @@ def main() -> int:
                 name,
                 args.task or sample,
                 qwen=args.local_qwen,
-                auto=args.auto or not (args.files_only or args.check or args.ask_local),
+                auto=automatic,
                 example=args.check,
                 checkout=args.checkout,
                 sources=args.source,
