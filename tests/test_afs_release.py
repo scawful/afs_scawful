@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 from pathlib import PureWindowsPath
 
@@ -16,6 +17,7 @@ def staged(tmp_path, monkeypatch):
     _, cli = release.command_paths(folder)
     cli.parent.mkdir(parents=True)
     cli.write_bytes(b"fixture")
+    cli.chmod(0o700)
     checker = tmp_path / "check.py"
     checker.write_bytes(b"probe")
     wheel = "0" * 64
@@ -160,3 +162,69 @@ def test_windows_recover_original_bytes(staged, monkeypatch):
     (folder / "launcher.json").write_text(json.dumps(record))
     release.rollback(folder)
     assert path.read_bytes() == previous
+
+
+@pytest.fixture
+def managed(staged, monkeypatch):
+    monkeypatch.setattr(release, "exercise", lambda *args: None)
+    old = staged[0].with_name("abcdef012345")
+    shutil.copytree(staged[0], old)
+    release.activate(old, *staged[1:], "absent")
+    return old, release.target().read_bytes()
+
+
+def test_posix_upgrade_preview_and_rollback(staged, managed):
+    old, previous = managed
+    current = release.digest(previous)
+    release.activate(*staged, current, old, preview=True)
+    assert release.target().read_bytes() == previous
+    assert not (staged[0] / "launcher.json").exists()
+    release.activate(*staged, current, old)
+    assert release.target().read_bytes() == release.candidate(staged[0], None, None)
+    release.rollback(staged[0])
+    assert release.target().read_bytes() == previous
+    release.rollback(old)
+    assert not release.target().exists()
+
+
+def test_posix_requires_exact_previous_pin(staged, managed):
+    old, previous = managed
+    for pin, data in (
+        (None, previous),
+        (staged[0], previous),
+        (old, previous + b"# custom\n"),
+        (old, b"#!/bin/sh\nexit 0\n"),
+        (old, None),
+    ):
+        with pytest.raises(ValueError):
+            release.candidate(staged[0], pin, data)
+
+
+def test_posix_requires_prior_verification(staged, managed):
+    old, previous = managed
+    (old / "launcher.json").write_text("{}")
+    with pytest.raises(ValueError, match="previous"):
+        release.activate(*staged, release.digest(previous), old)
+    assert release.target().read_bytes() == previous
+
+
+def test_posix_failed_upgrade_restores_pin(staged, managed, monkeypatch):
+    old, previous = managed
+
+    def probe(root, command, checker):
+        if command == release.target():
+            raise subprocess.TimeoutExpired(str(command), 1)
+
+    monkeypatch.setattr(release, "exercise", probe)
+    with pytest.raises(subprocess.TimeoutExpired):
+        release.activate(*staged, release.digest(previous), old)
+    assert release.target().read_bytes() == previous
+
+
+def test_posix_refuses_damaged_rollback_cli(staged, managed):
+    old, previous = managed
+    _, cli = release.command_paths(old)
+    cli.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="previous"):
+        release.activate(*staged, release.digest(previous), old)
+    assert release.target().read_bytes() == previous

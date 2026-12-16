@@ -217,7 +217,17 @@ def candidate(release: Path, old: Path | None, previous: bytes | None) -> bytes:
             "Supply the current pinned release.",
         )
         return replace_windows_root(previous, old, release)
-    validate(previous is None, "Preserve existing custom launchers.")
+    if old is None:
+        validate(previous is None, "Preserve existing custom launchers.")
+    else:
+        validate(
+            old != release and previous == posix_launcher(old),
+            "Expected the exact previous managed launcher.",
+        )
+    return posix_launcher(release)
+
+
+def posix_launcher(release: Path) -> bytes:
     _, cli = command_paths(release)
     return (
         "#!/bin/sh\n"
@@ -283,6 +293,24 @@ def rollback(release: Path) -> None:
     print("Previous launcher state restored", launcher)
 
 
+def verify_previous(old: Path, current: str) -> None:
+    """Keep a verified, runnable rollback target before moving a managed pin."""
+    validate(old.resolve(strict=True) == old, "Review the previous release location.")
+    record = json.loads((old / "launcher.json").read_bytes())
+    stamp = json.loads((old / "packet-verified.json").read_bytes())
+    _, cli = command_paths(old)
+    validate(
+        record.get("path") == str(target())
+        and record.get("next") == current
+        and record.get("wheel_sha256")
+        == stamp.get("wheel_sha256")
+        == (old / "wheel.sha256").read_text().strip()
+        and stamp.get("cli_sha256") == digest(cli.read_bytes())
+        and os.access(cli, os.X_OK),
+        "Verify the previous release and launcher before upgrading.",
+    )
+
+
 def activate(
     release: Path,
     expected: str,
@@ -296,6 +324,8 @@ def activate(
     launcher = target()
     previous = reviewed(launcher, current)
     value = candidate(release, old, previous)
+    if old is not None and not WINDOWS:
+        verify_previous(old, current)
     with tempfile.TemporaryDirectory(dir=release, prefix="check-") as tmp:
         check = Path(tmp) / launcher.name
         publish(check, value)
@@ -347,7 +377,7 @@ def main() -> None:
     use.add_argument(
         "--previous-revision",
         type=location,
-        help=r"Current Windows pin. Omit for the exact managed C:\afs editable shim.",
+        help=r"Current managed release. Omit for first install or the exact managed C:\afs editable shim.",
     )
     use.add_argument("--preview", action="store_true")
     commands.add_parser("rollback")
