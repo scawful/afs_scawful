@@ -233,10 +233,7 @@ def run(args):
         step("mm_inventory", lambda: refresh(True))
 
         def verify():
-            base = HOME / "src/scratch/mac-offload-20261211"
-            rows = list(storage_inventory.archives(base, "20261211")) + list(
-                storage_inventory.archives(base / "pass2", "20261211-b")
-            )
+            rows = list(storage_inventory.archive_rows(HOME))
             return audit(rows, args.full)
 
         step("mm_archive", verify)

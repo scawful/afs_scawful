@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -116,22 +117,71 @@ def discover(home: Path):
         )
 
 
+def archive_batches(home: Path):
+    """Yield completed receipt folders, excluding staging and linked trees."""
+    scratch = home / "src/scratch"
+    for directory in sorted(scratch.glob("mac-offload-????????")):
+        day = directory.name.removeprefix("mac-offload-")
+        if not re.fullmatch("[0-9]{8}", day) or directory.is_symlink():
+            continue
+        for folder, label in ((directory, day), (directory / "pass2", day + "-b")):
+            manifest = folder / "SHA256SUMS"
+            if (
+                not folder.is_symlink()
+                and manifest.is_file()
+                and not manifest.is_symlink()
+            ):
+                yield folder, label
+
+
+def archive_rows(home: Path):
+    for path, label in archive_batches(home):
+        yield from archives(path, label)
+
+
+def _oracle_record(receipts: Path, name: str, hashes: dict[str, str]):
+    """Use the verified sidecar to identify renamed runs and superseded snapshots."""
+    sidecar = name.removesuffix(".tar.zst") + ".json"
+    if sidecar not in hashes:
+        return None
+    path = receipts / sidecar
+    if path.is_symlink():
+        raise ValueError("Unexpected linked archive record")
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != hashes[sidecar]:
+        raise ValueError(f"Changed archive record for {name}")
+    record = json.loads(payload)
+    if not isinstance(record, dict) or record.get("project") != "oracle-of-secrets":
+        return None
+    if record.get("archive") != name or record.get("sha256") != hashes[name]:
+        raise ValueError(f"Mismatched archive and metadata for {name}")
+    return record["original"]["src"]
+
+
 def archives(receipts: Path, folder: str):
     """Only accept a matching local checksum list and a two-volume transfer receipt."""
     if not re.fullmatch(r"[0-9]{8}(-[a-z])?", folder):
         raise ValueError("Expected offload folder name")
+    hashes = {}
     for line in (receipts / "SHA256SUMS").read_text().splitlines():
         sha, name = line.split("  ", 1)
         if not re.fullmatch(r"[a-f0-9]{64}", sha) or not re.fullmatch(
             r"[a-zA-Z0-9][A-Za-z0-9._-]*", name
         ):
             raise ValueError("Invalid archive manifest entry")
+        if name in hashes:
+            raise ValueError(f"Duplicate archive manifest entry for {name}")
+        hashes[name] = sha
+    for name, sha in hashes.items():
         receipt = receipts / (name + ".ok")
+        if receipt.is_symlink():
+            raise ValueError("Unexpected linked transfer receipt")
         data = json.loads(receipt.read_text())
         if (
             data["sha256"] != sha
             or sorted(data["verified"]) != ["D", "F"]
             or Path(data["source"]).name != name
+            or data.get("folder", folder) != folder
         ):
             raise ValueError(f"Missing or inconsistent confirmation for {name}")
         project = (
@@ -140,7 +190,12 @@ def archives(receipts: Path, folder: str):
             else "afs"
         )
         original = data["source"]
-        if name.endswith(".tar.zst") and name.startswith("20261207_"):
+        if name.endswith(".tar.zst") and (
+            src := _oracle_record(receipts, name, hashes)
+        ):
+            project = "oracle-of-secrets"
+            original = src
+        elif name.endswith(".tar.zst") and name.startswith("20261207_"):
             project = "oracle-of-secrets"
             original = json.loads(
                 (receipts / (name.removesuffix(".tar.zst") + ".json")).read_text()
@@ -197,10 +252,7 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     rows = list(discover(HOME))
-    source = HOME / "src/scratch/mac-offload-20261211"
-    for receipt, folder in [(source, "20261211"), (source / "pass2", "20261211-b")]:
-        if (receipt / "SHA256SUMS").is_file():
-            rows.extend(archives(receipt, folder))
+    rows.extend(archive_rows(HOME))
     if args.mm:
         status = subprocess.run(
             [
