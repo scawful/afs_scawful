@@ -371,3 +371,43 @@ def test_citations_do_not_support_a_different_exception():
         "A FileWriteConflict is raised.", [{"path": "note.py", "line": 3}], [entry]
     )
     assert not cited_exceptions("The save produces a LookupError.", refs, [entry])
+
+
+def test_trace_quoted_error_to_unique_visible_branch(tmp_path):
+    import hashlib
+    import pytest
+    from scripts.local_answer import citations, verified_branch
+
+    p = tmp_path / "guard.py"
+
+    def load(extras=""):
+        text = (
+            'class SaveConflict(ValueError):\n    detail = "two people edited"\n'
+            "if expected != actual:\n    raise SaveConflict(key)\n" + extras
+        )
+        p.write_text(text)
+        entry = dict(
+            path=p.name,
+            sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+            start=1,
+            excerpt=text,
+        )
+        return [entry], citations(tmp_path, [entry], ["two people edited"])
+
+    entries, refs = load()
+
+    def verify(answer="Raise SaveConflict."):
+        return verified_branch(tmp_path, answer, refs, entries)
+
+    assert [r["line"] for r in verify()] == [3, 4]
+    assert all(r["via"] == "verified_python_branch" for r in verify())
+    assert not verify("A SaveConflict then a ValueError.")
+    assert not verify("A MissingError.")
+    assert not verified_branch(tmp_path, "SaveConflict", [], entries)
+    entries[0]["excerpt"] = entries[0]["excerpt"].split("if expected")[0]
+    assert not verify()
+    entries, refs = load("if stale:\n    raise SaveConflict(other)\n")
+    assert not verify()
+    p.write_text("changed")
+    with pytest.raises(OSError):
+        verify()

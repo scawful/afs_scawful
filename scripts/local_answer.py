@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import http.client
 import json
@@ -129,12 +130,88 @@ def citations(root: Path, entries: list[dict], quotes: list[str]) -> list[dict]:
     return refs
 
 
+def exception_names(answer):
+    return set(re.findall(r"\b[A-Z]\w*(?:Error|Exception|Conflict)\b", answer))
+
+
+def verified_branch(
+    root: Path, answer: str, refs: list[dict], entries: list[dict]
+) -> list[dict]:
+    """Link a quoted error definition to a single guard in the same excerpt set.
+
+    Only add source-checked lines. Never guess between multiple raise sites, cross
+    files, or turn a reference to a separate failure into support for this one.
+    """
+    names = exception_names(answer)
+    if len(names) != 1 or not refs or len({r["path"] for r in refs}) != 1:
+        return []
+    error = next(iter(names))
+    key = refs[0]["path"]
+    if not key.endswith(".py"):
+        return []
+    entry = next((e for e in entries if e["path"] == key), None)
+    if entry is None:
+        return []
+    path = (root / key).resolve(strict=True)
+    if not path.is_relative_to(root) or path.stat().st_size > 1024**2:
+        return []
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != entry["sha256"]:
+        raise OSError("source changed")
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    locations = {r["line"] for r in refs}
+    inside_class = any(
+        isinstance(n, ast.ClassDef)
+        and n.name == error
+        and any(n.lineno <= line <= n.end_lineno for line in locations)
+        for n in tree.body
+    )
+    visible = dict(excerpt_lines(entry))
+    branches = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If) or len(node.body) != 1:
+            continue
+        stop = node.body[0]
+        if not isinstance(stop, ast.Raise) or not isinstance(stop.exc, ast.Call):
+            continue
+        cls = stop.exc.func
+        if (
+            isinstance(cls, ast.Name)
+            and cls.id == error
+            and stop.lineno == node.lineno + 1
+            and stop.end_lineno == stop.lineno
+            and node.lineno in visible
+            and stop.lineno in visible
+            and (inside_class or stop.lineno in locations)
+        ):
+            branches.append((node.lineno, stop.lineno))
+    if len(branches) != 1:
+        return []
+    lines = content.decode("utf8", errors="replace").splitlines()
+    if any(visible[i] != lines[i - 1] for i in branches[0]):
+        return []
+    return [
+        dict(
+            path=key,
+            line=i,
+            quote=visible[i].strip(),
+            sha256=entry["sha256"],
+            via="verified_python_branch",
+        )
+        for i in branches[0]
+        if i not in locations
+    ]
+
+
 def cited_exceptions(answer: str, refs: list[dict], entries: list[dict]) -> bool:
     """A named error in the prose must appear on a line the model cited.
 
     This is a narrow source check. It does not verify all reasoning in an answer.
     """
-    names = set(re.findall(r"\b[A-Z]\w*(?:Error|Exception|Conflict)\b", answer))
+    names = exception_names(answer)
     if not names:
         return True
     cited = {(ref["path"], ref["line"]) for ref in refs}
@@ -211,6 +288,8 @@ def ask(root: Path, data: dict, question: str, model: str) -> dict:
             return finish("insufficient_evidence")
         try:
             refs = citations(root, data["entries"], answer["quotes"])
+            extra = verified_branch(root, answer["answer"], refs, data["entries"])
+            refs.extend(extra)
         except OSError:
             return finish("source_changed")
         if not refs or not cited_exceptions(answer["answer"], refs, data["entries"]):
