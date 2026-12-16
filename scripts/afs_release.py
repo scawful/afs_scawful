@@ -54,6 +54,31 @@ def publish(path: Path, value: bytes, previous: bytes | None = None) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def pin_windows_editable(launcher: bytes, release: Path) -> bytes:
+    r"""Recognize only the managed C:\afs shim. Do not assume a D: workspace."""
+    editable = (
+        "@echo off\r\n"
+        "rem Managed launcher for the C:\\afs editable environment\r\n"
+        '"C:\\afs\\.venv\\Scripts\\afs.exe" %*\r\n'
+    ).encode()
+    validate(
+        launcher == editable,
+        "Preserve custom Windows launchers. Review the current pin.",
+    )
+    validate(
+        not any(token in str(release) for token in ("%", "!", '"', "\r", "\n")),
+        "Release path contains cmd.exe expansion characters.",
+    )
+    return (
+        "@echo off\r\n"
+        "setlocal DisableDelayedExpansion\r\n"
+        f'if not defined AFS_ROOT set "AFS_ROOT={release}"\r\n'
+        f'if /i "%AFS_ROOT:/=\\%"=="C:\\afs" set "AFS_ROOT={release}"\r\n'
+        f'"{release}\\.venv\\Scripts\\afs.exe" %*\r\n'
+        "exit /b %errorlevel%\r\n"
+    ).encode()
+
+
 def replace_windows_root(launcher: bytes, old: Path, new: Path) -> bytes:
     r"""Preserve the host's manifest and overrides, including a legacy C:\afs mapping."""
     text = launcher.decode("utf-8")
@@ -185,6 +210,8 @@ def reviewed(path: Path, expected: str) -> bytes | None:
 
 def candidate(release: Path, old: Path | None, previous: bytes | None) -> bytes:
     if WINDOWS:
+        if previous is not None and old is None:
+            return pin_windows_editable(previous, release)
         validate(
             previous is not None and old is not None,
             "Supply the current pinned release.",
@@ -317,7 +344,11 @@ def main() -> None:
     use.add_argument(
         "--current", required=True, help="Reviewed launcher SHA-256 or absent."
     )
-    use.add_argument("--previous-revision", type=location)
+    use.add_argument(
+        "--previous-revision",
+        type=location,
+        help=r"Current Windows pin. Omit for the exact managed C:\afs editable shim.",
+    )
     use.add_argument("--preview", action="store_true")
     commands.add_parser("rollback")
     args = parser.parse_args()

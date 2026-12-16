@@ -53,6 +53,31 @@ def test_windows_pins_and_caller_overrides():
         release.replace_windows_root(data, new, old)
 
 
+def test_managed_editable_to_release_and_next_pin(monkeypatch):
+    monkeypatch.setattr(release, "WINDOWS", True)
+    editable = (
+        b"@echo off\r\n"
+        b"rem Managed launcher for the C:\\afs editable environment\r\n"
+        b'"C:\\afs\\.venv\\Scripts\\afs.exe" %*\r\n'
+    )
+    path = PureWindowsPath(r"C:\Users\Full Name\.local\share\afs\releases\0123456789ab")
+    pinned = release.candidate(path, None, editable)
+    assert b'if not defined AFS_ROOT set "AFS_ROOT=' in pinned
+    assert b'if /i "%AFS_ROOT:/=\\%"=="C:\\afs" set "AFS_ROOT=' in pinned
+    assert b"AFS_CONTEXT_ROOT" not in pinned and b"D:" not in pinned
+    assert pinned.count(str(path).encode()) == 3
+    assert pinned.endswith(b'\\Scripts\\afs.exe" %*\r\nexit /b %errorlevel%\r\n')
+    new = path.with_name("abcdef012345")
+    assert release.candidate(new, path, pinned) == release.candidate(
+        new, None, editable
+    )
+    for invalid in (pinned, editable + b"rem custom setup\r\n", b""):
+        with pytest.raises(ValueError, match="custom Windows launchers"):
+            release.candidate(path, None, invalid)
+    with pytest.raises(ValueError, match="expansion"):
+        release.candidate(path / "%TEMP%", None, editable)
+
+
 def test_preview_install_and_rollback(staged, monkeypatch):
     checks = []
 
