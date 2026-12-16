@@ -14,33 +14,55 @@ param(
     [string[]] $GameRoots = @(
         'C:\Program Files (x86)\Steam\steamapps\common',
         'D:\SteamLibrary\steamapps\common',
+        'D:\Fortnite',
         'C:\XboxGames',
         'C:\Games',
         'C:\Program Files\Epic Games'
     ),
-    [switch] $Once
+    [switch] $Once,
+    [switch] $CheckOnly
 )
 
 $ErrorActionPreference = 'Continue'
-$lms = Join-Path $env:USERPROFILE '.lmstudio\bin\lms.exe'
-$log = Join-Path $Root 'logs\failover_guard.log'
-$python = Join-Path $Root 'venv\Scripts\python.exe'
-$hostdScript = Join-Path $Root 'afs-scawful\scripts\windows\afs_hostd.py'
-$tokenFile = Join-Path $Root 'config\hostd.token'
-New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
-
 function Log([string] $msg) {
     Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date).ToString('s'), $msg)
 }
 
 function Get-GameProcess {
-    $roots = $GameRoots | Where-Object { Test-Path $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
-    if (-not $roots) { return $null }
-    Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        $path = $_.Path
-        $path -and ($roots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
-    } | Select-Object -First 1
+    # A running executable supplies its own path. Polling removable drives
+    # every 20 seconds adds work and can keep idle storage awake.
+    $roots = @(foreach ($folder in $GameRoots) {
+        if ($folder -match '^[a-z]:[\\/][^\\/]') {
+            $folder.Replace('/', '\').TrimEnd('\') + '\'
+        }
+    })
+    if ($roots.Count -eq 0) { return $null }
+    foreach ($process in (Get-Process -ErrorAction SilentlyContinue)) {
+        $path = $process.Path
+        if (-not $path) { continue }
+        foreach ($prefix in $roots) {
+            if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+                return $process
+            }
+        }
+    }
+    return $null
 }
+
+# Safe even on the live host. Never start a service, create a log or change
+# a model just to find out what the next check would do.
+if ($CheckOnly) {
+    $game = Get-GameProcess
+    [pscustomobject]@{ gaming = [bool]$game } | ConvertTo-Json -Compress
+    return
+}
+$lms = Join-Path $env:USERPROFILE '.lmstudio\bin\lms.exe'
+$log = Join-Path $Root 'logs\failover_guard.log'
+$python = Join-Path $Root 'venv\Scripts\python.exe'
+$hostdScript = Join-Path $Root 'afs-scawful\scripts\windows\afs_hostd.py'
+$tokenFile = Join-Path $Root 'config\hostd.token'
+
+New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
 
 # Get-NetTCPConnection misses live listeners on this box; a real connect does not.
 function Test-Listening([string] $address, [int] $port) {
