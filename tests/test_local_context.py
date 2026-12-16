@@ -352,3 +352,22 @@ def test_plan_and_no_model_options(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         policy.main()
     assert len(calls) == 3
+
+
+def test_citations_do_not_support_a_different_exception():
+    from scripts.local_answer import cited_exceptions
+
+    entry = dict(
+        path="note.py",
+        start=1,
+        excerpt='if expected != actual:\n    raise FileWriteConflict(path)\nraise ValueError("moved")',
+    )
+    refs = [{"path": "note.py", "line": 2}]
+    assert cited_exceptions("The write raises FileWriteConflict.", refs, [entry])
+    assert not cited_exceptions(
+        "A FileWriteConflict then raises ValueError.", refs, [entry]
+    )
+    assert not cited_exceptions(
+        "A FileWriteConflict is raised.", [{"path": "note.py", "line": 3}], [entry]
+    )
+    assert not cited_exceptions("The save produces a LookupError.", refs, [entry])
