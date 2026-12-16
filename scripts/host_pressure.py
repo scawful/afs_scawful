@@ -36,20 +36,29 @@ def _darwin():
 
 def _ticks():
     if sys.platform == "darwin":
-        # mach/host_info.h HOST_CPU_LOAD_INFO, CPU_STATE_IDLE == 2.
+        # HOST_CPU_LOAD_INFO can repeat a cached result across multiple calls.
+        # Sum per-core PROCESSOR_CPU_LOAD_INFO counters (CPU_STATE_IDLE == 2).
         lib = _darwin()
         host = lib.mach_host_self()
+        task = ctypes.c_uint32.in_dll(lib, "mach_task_self_")
+        cores, count = ctypes.c_uint32(), ctypes.c_uint32()
+        ticks = ctypes.POINTER(ctypes.c_uint32)()
         try:
-            ticks = (ctypes.c_uint32 * 4)()
-            count = ctypes.c_uint32(4)
-            if (
-                lib.host_statistics(host, 3, ticks, ctypes.byref(count))
-                or count.value != 4
+            if lib.host_processor_info(
+                host, 2, ctypes.byref(cores), ctypes.byref(ticks), ctypes.byref(count)
             ):
                 return None
-            return (ticks[0] + ticks[1] + ticks[3]) % 2**32, ticks[2]
+            if not ticks or not cores.value or count.value != cores.value * 4:
+                return None
+            idle = sum(ticks[2 : count.value : 4])
+            return (sum(ticks[: count.value]) - idle) % 2**32, idle % 2**32
         finally:
-            task = ctypes.c_uint32.in_dll(lib, "mach_task_self_")
+            if ticks:
+                lib.vm_deallocate(
+                    task,
+                    ctypes.cast(ticks, ctypes.c_void_p),
+                    ctypes.c_size_t(count.value * ctypes.sizeof(ctypes.c_uint32)),
+                )
             lib.mach_port_deallocate(task, host)
     if sys.platform == "win32":
         idle, kernel, user = (ctypes.c_uint64() for _ in range(3))
