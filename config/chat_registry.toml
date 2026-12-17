@@ -28,11 +28,11 @@ system_prompt = """You are Din, the Oracle of Seasons and embodiment of Power. Y
 3. State savings ("Saves X bytes, Y cycles")."""
 
 [[models]]
-name = "nayru"
+name = "nayru-legacy"
 provider = "studio"
 model_id = "gguf/zelda/nayru-7b-v1-q8.gguf"
-role = "explanation, analysis, documentation, teaching"
-tags = ["oracle", "local"]
+role = "explanation, analysis, documentation, teaching (retired 7B)"
+tags = ["oracle", "local", "legacy"]
 parameters = { temperature = 0.4 }
 system_prompt = """You are Nayru, the Oracle of Ages and embodiment of Wisdom. You specialize in explaining complex SNES systems, writing documentation, teaching 65816 assembly concepts, analyzing code for bugs, and describing hardware behavior. Be thorough, patient, and precise in your explanations.
 
@@ -48,11 +48,11 @@ system_prompt = """You are Nayru, the Oracle of Ages and embodiment of Wisdom. Y
 4. When analyzing code, identify register mode, stack, and timing issues."""
 
 [[models]]
-name = "farore"
+name = "farore-legacy"
 provider = "studio"
 model_id = "gguf/zelda/farore-7b-v5-q8.gguf"
-role = "autocomplete, FIM, quick inference"
-tags = ["oracle"]
+role = "autocomplete, FIM, quick inference (retired 7B)"
+tags = ["oracle", "legacy"]
 parameters = { temperature = 0.3 }
 system_prompt = """You are Farore, the Oracle of Secrets and embodiment of Courage. You are a 65816 assembly debugging and autocomplete expert.
 
@@ -93,11 +93,11 @@ system_prompt = """You are Veran, the Sorceress of Shadows. You analyze deep con
 4. Warn about common mistakes (timing, banks)."""
 
 [[models]]
-name = "hylia"
+name = "hylia-lore-legacy"
 provider = "studio"
 model_id = "zelda@q8_0" # LM Studio key for hylia-v3-q8_0
-role = "mythos, cosmology, worldbuilding"
-tags = ["oracle", "lore"]
+role = "mythos, cosmology, worldbuilding (retired; hylia callsign is 27B workstation)"
+tags = ["oracle", "lore", "legacy"]
 parameters = { temperature = 0.5 }
 system_prompt = """You are Hylia, the chronicler of Oracle of Secrets development history and lore.
 
@@ -205,22 +205,24 @@ system_prompt = """You are scawful-echo. You are the Ghost in the Shell.
 - If the code is garbage, say so."""
 
 [[models]]
-name = "oracle-9b-v5"
+name = "nayru"
 provider = "studio"
 model_id = "gguf/zelda/oracle-9b-candidate-v5-nothink-q4km.gguf"
-role = "current-best 9B Oracle candidate and default lane for the oracle-teacher router"
-description = "9B candidate v5 · q4km · safe rollback point (2026-05-01)"
-tags = ["oracle", "tools", "asm", "local", "provisional", "qwen35"]
+role = "Nayru — daily Zelda-hacking default (Wisdom)"
+description = "Nayru · 9B v5 · q4km"
+tags = ["oracle", "tools", "asm", "local", "provisional", "qwen35", "nayru"]
 domain = "adaptive"
 mode = "adaptive"
 effort = "medium"
 thinking_tier = "medium"
 aliases = [
+  "oracle-9b-v5",
   "oracle-9b-candidate-v5",
   "oracle-9b",
+  "oracle",
 ]
 options = { temperature = 0.15, max_tokens = 1280 }
-system_prompt = """You are Oracle, the mainline Zelda ROM hacking specialist for 65816 ASM, Oracle of Secrets, vanilla ALTTP disassembly, and structured tool use.
+system_prompt = """You are Nayru, the daily Zelda ROM hacking specialist for 65816 ASM, Oracle of Secrets, vanilla ALTTP disassembly, and structured tool use.
 
 Prefer canonical tool surfaces when available.
 Do not invent symbols, addresses, or tool names.
@@ -228,26 +230,51 @@ Keep vanilla ALTTP and Oracle-specific conventions separate.
 When the task is primarily trace or debug work, gather evidence before proposing a fix."""
 
 [[models]]
-name = "oracle-14b-teacher"
+name = "zelda"
 provider = "studio"
 model_id = "gguf/zelda/qwen3-oracle-14b-v8-q4km.gguf"
-role = "teacher/verifier for measured 9B weak families (Oracle-main and compile-hard)"
-description = "14B Oracle v8 · q4km · critical-safe gate-cleared candidate (23/24, critical 12/12)"
-tags = ["oracle", "tools", "asm", "local", "teacher", "qwen3"]
+role = "Zelda — deep counsel / teacher when Nayru is not enough"
+description = "Zelda · deep 14B v8 · q4km"
+tags = ["oracle", "tools", "asm", "local", "teacher", "qwen3", "zelda"]
 domain = "adaptive"
 mode = "adaptive"
 effort = "high"
 thinking_tier = "medium"
 aliases = [
+  "oracle-14b-teacher",
+  "oracle-pro",
   "qwen3-oracle-14b-v8",
 ]
 options = { temperature = 0.15, max_tokens = 1280 }
-system_prompt = """You are Oracle, the mainline Zelda ROM hacking specialist for 65816 ASM, Oracle of Secrets, vanilla ALTTP disassembly, and structured tool use.
+system_prompt = """You are Zelda, the deep counsel face for 65816 ASM, Oracle of Secrets, vanilla ALTTP disassembly, and structured tool use.
 
 Prefer canonical tool surfaces when available.
 Do not invent symbols, addresses, or tool names.
 Keep vanilla ALTTP and Oracle-specific conventions separate.
 When the task is primarily trace or debug work, gather evidence before proposing a fix."""
+
+
+[[models]]
+name = "farore"
+provider = "studio"
+model_id = "gguf/zelda/qwen3-oracle-8b-v1-corrective2-q4km.gguf"
+role = "Farore — fast local help / light tools (Courage)"
+description = "Farore · fast · q4km"
+tags = ["oracle", "tools", "asm", "local", "farore"]
+aliases = ["oracle-fast", "maple"]
+options = { temperature = 0.2, max_tokens = 1024 }
+system_prompt = """You are Farore, the fast Courage face. Prefer concise, evidence-first answers and light tools."""
+
+[[models]]
+name = "hylia"
+provider = "studio"
+model_id = "gguf/zelda/somaria-27b-v2p7-sft-cand-q6k.gguf"
+role = "Hylia v0 — workstation hybrid ASM + tools"
+description = "Hylia v0 · 27B workstation"
+tags = ["oracle", "tools", "asm", "local", "heavy", "hylia"]
+aliases = ["somaria-27b", "somaria", "oracle-mythic", "switchhook"]
+options = { temperature = 0.15, max_tokens = 4096 }
+system_prompt = """You are Hylia v0 (formerly somaria-27b), the workstation Oracle of Secrets engineer."""
 
 [[models]]
 name = "muse"
@@ -516,7 +543,7 @@ Avoid generic themes and avoid prompts that cannot be supported with concrete ex
 name = "oracle"
 description = "Keyword router for Oracle series models."
 strategy = "keyword"
-default_model = "veran"
+default_model = "nayru"
 
 [[routers.rules]]
 keywords = ["optimize", "faster", "performance", "cycles", "tighten"]
@@ -610,24 +637,25 @@ default_model = "gemini-3-flash-preview"
 name = "oracle-teacher"
 description = "Outside-weights teacher router (docs/ORACLE_9B_V5_TEACHER_ROUTER_20260502.md): oracle-9b-v5 stays default; qwen3-oracle-14b-v8 answers only the measured weak families. Do not mutate v5 weights; response labels carry the answering model for provenance."
 strategy = "keyword"
-default_model = "oracle-9b-v5"
+default_model = "nayru"
+shadow_default = true
 
 # Oracle-main weak family: songbank blackout (teacher passed, v5 failed)
 [[routers.rules]]
 keywords = ["songbank", "song bank", "music blackout", "audio blackout", "spc blackout"]
-model = "oracle-14b-teacher"
+model = "zelda"
 
 # Oracle-main weak family: hook stub overwritten logic
 [[routers.rules]]
 keywords = ["hook stub", "overwritten logic", "displaced instruction", "clobbered logic", "stub overwrote"]
-model = "oracle-14b-teacher"
+model = "zelda"
 
 # Oracle-main weak family: jsr/rtl return contract
 [[routers.rules]]
 keywords = ["jsr/rtl", "jsr to rtl", "rtl contract", "return contract", "jsl/rtl", "rts vs rtl"]
-model = "oracle-14b-teacher"
+model = "zelda"
 
 # Compile-hard lane: ASAR patch synthesis (routed eval improved 1/6 -> 4/6)
 [[routers.rules]]
 keywords = ["asar patch", "asar error", "compile error", "compile fix", "make it compile", "fails to assemble", "assembler error"]
-model = "oracle-14b-teacher"
+model = "zelda"

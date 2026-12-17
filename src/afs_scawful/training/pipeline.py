@@ -2,23 +2,21 @@
 
 Combines all preprocessing steps into a single pipeline:
 1. Load raw data from JSONL files
-2. Expand tokenizer vocabulary
-3. Extract entities (populate kg_entities)
-4. Score quality (populate quality_score)
-5. Filter low-quality samples
-6. Apply augmentation (Phase 1 & 2)
-7. Deduplicate
-8. Split into train/val/test
-9. Export in multiple formats
+2. Extract entities and score/filter quality
+3. Deduplicate original answers and split into train/val/test
+4. Mix rehearsal, fit vocabulary and augment training examples only
+5. Export splits
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from .encoder_utils import EncoderConfig, EncoderDataProcessor
 from .scoring import QualityScorer, ScoringConfig, ScoringWeights
@@ -175,97 +173,108 @@ class DataPipeline:
             result.errors.append("No samples loaded")
             return result
 
-        # Stage 1.5: Merge with rehearsal buffer
-        if self.config.rehearsal_buffer_path:
-            self._log("\n[1.5/10] Merging with rehearsal buffer...")
-            samples, rehearsal_added = self._merge_rehearsal(samples)
-            result.rehearsal_count = rehearsal_added
-            self._log(f"  Added {rehearsal_added} samples from rehearsal buffer")
-            self._log(f"  Total: {len(samples)} samples")
-        else:
-            self._log("\n[1.5/10] Skipping rehearsal buffer (not configured)")
-
-        # Stage 2: Expand tokenizer vocabulary
-        if self.config.expand_vocab:
-            self._log("\n[2/10] Expanding tokenizer vocabulary...")
-            self._expand_tokenizer(samples)
-        else:
-            self._log("\n[2/10] Skipping vocabulary expansion")
-
-        # Stage 3: Extract entities
+        # Stage 2: Extract entities
         if self.config.extract_entities:
-            self._log("\n[3/10] Extracting entities...")
+            self._log("\n[2/10] Extracting entities...")
             entity_stats = self._extract_entities(samples)
             result.total_entities = entity_stats["total"]
             result.known_entities = entity_stats["known"]
             result.entity_coverage = entity_stats["coverage"]
             self._log(f"  Found {result.total_entities} entities, {result.known_entities} known ({100*result.entity_coverage:.1f}%)")
         else:
-            self._log("\n[3/10] Skipping entity extraction")
+            self._log("\n[2/10] Skipping entity extraction")
 
-        # Stage 4: Score quality
+        # Stage 3: Score quality
         if self.config.score_quality:
-            self._log("\n[4/10] Scoring quality...")
+            self._log("\n[3/10] Scoring quality...")
             quality_stats = self._score_quality(samples)
             result.mean_quality_score = quality_stats["mean"]
             result.min_quality_score = quality_stats["min"]
             result.max_quality_score = quality_stats["max"]
             self._log(f"  Mean score: {result.mean_quality_score:.3f} (range: {result.min_quality_score:.3f} - {result.max_quality_score:.3f})")
         else:
-            self._log("\n[4/10] Skipping quality scoring")
+            self._log("\n[3/10] Skipping quality scoring")
 
-        # Stage 5: Filter low-quality
+        # Stage 4: Filter low-quality
         if self.config.score_quality and self.config.min_quality_score > 0:
-            self._log("\n[5/10] Filtering low-quality samples...")
+            self._log("\n[4/10] Filtering low-quality samples...")
             before = len(samples)
             samples = [s for s in samples if s.quality_score >= self.config.min_quality_score]
             result.filtered_count = before - len(samples)
             self._log(f"  Filtered {result.filtered_count} samples below {self.config.min_quality_score}")
             self._log(f"  Remaining: {len(samples)} samples")
         else:
-            self._log("\n[5/10] Skipping quality filtering")
+            self._log("\n[4/10] Skipping quality filtering")
 
-        # Stage 6: Apply augmentation
-        if self.config.apply_phase1_augment or self.config.apply_phase2_augment:
-            self._log("\n[6/10] Applying augmentation...")
-            before = len(samples)
-            samples = self._augment_samples(samples)
-            result.augmented_count = len(samples) - before
-            self._log(f"  Generated {result.augmented_count} augmented samples")
-            self._log(f"  Total: {len(samples)} samples")
-        else:
-            self._log("\n[6/10] Skipping augmentation")
-
-        # Stage 7: Deduplicate
+        # Stage 5: Deduplicate
         if self.config.deduplicate:
-            self._log("\n[7/10] Deduplicating...")
+            self._log("\n[5/10] Deduplicating...")
             before = len(samples)
             samples = self._deduplicate(samples)
             result.dedupe_removed = before - len(samples)
             self._log(f"  Removed {result.dedupe_removed} duplicates")
             self._log(f"  Remaining: {len(samples)} samples")
         else:
-            self._log("\n[7/10] Skipping deduplication")
+            self._log("\n[5/10] Skipping deduplication")
 
-        # Stage 8: Split into train/val/test
+        # Stage 6: Split into train/val/test
         if self.config.split_data:
-            self._log("\n[8/10] Splitting data...")
+            self._log("\n[6/10] Splitting data...")
             splits = self._split_data(samples)
             self._log(f"  Train: {len(splits['train'])} samples")
             self._log(f"  Val: {len(splits['val'])} samples")
             self._log(f"  Test: {len(splits['test'])} samples")
         else:
-            self._log("\n[8/10] Skipping data split")
+            self._log("\n[6/10] Skipping data split")
             splits = {"all": samples}
 
-        # Stage 9: Export
-        self._log("\n[9/10] Exporting...")
+        # Freeze evaluation data before any corpus fitting or synthesis.
+        target = "train" if self.config.split_data else "all"
+        samples = splits[target]
+        held_out = splits.get("val", []) + splits.get("test", [])
+        excluded = {sample.output.strip() for sample in held_out}
+
+        # Stage 7: Merge with rehearsal buffer
+        if self.config.rehearsal_buffer_path:
+            self._log("\n[7/10] Merging with rehearsal buffer...")
+            samples, rehearsal_added = self._merge_rehearsal(samples, excluded)
+            result.rehearsal_count = rehearsal_added
+            self._log(f"  Added {rehearsal_added} samples from rehearsal buffer")
+            self._log(f"  Total: {len(samples)} samples")
+        else:
+            self._log("\n[7/10] Skipping rehearsal buffer (not configured)")
+
+        # Stage 8: Expand tokenizer vocabulary
+        if self.config.expand_vocab:
+            self._log("\n[8/10] Expanding tokenizer vocabulary...")
+            self._expand_tokenizer(samples)
+        else:
+            self._log("\n[8/10] Skipping vocabulary expansion")
+
+        # Stage 9: Apply augmentation
+        if self.config.apply_phase1_augment or self.config.apply_phase2_augment:
+            self._log("\n[9/10] Applying augmentation...")
+            before = len(samples)
+            samples = self._augment_samples(samples)
+            samples = samples[:before] + [
+                row for row in samples[before:] if row.output.strip() not in excluded
+            ]
+            result.augmented_count = len(samples) - before
+            self._log(f"  Generated {result.augmented_count} augmented samples")
+            self._log(f"  Total: {len(samples)} samples")
+        else:
+            self._log("\n[9/10] Skipping augmentation")
+
+        splits[target] = samples
+
+        # Stage 10: Export
+        self._log("\n[10/10] Exporting...")
         result.output_paths = self._export(splits)
         for name, path in result.output_paths.items():
             self._log(f"  {name}: {path}")
 
         # Finalize
-        result.output_count = len(samples)
+        result.output_count = sum(map(len, splits.values()))
         result.end_time = datetime.now().isoformat()
 
         # Calculate duration
@@ -294,7 +303,7 @@ class DataPipeline:
 
     def _load_samples(self) -> list:
         """Load samples from input files."""
-        from afs.generators.base import TrainingSample
+        from afs_scawful.generators.base import TrainingSample
 
         samples = []
         for path in self.config.input_paths:
@@ -314,7 +323,7 @@ class DataPipeline:
 
         return samples
 
-    def _merge_rehearsal(self, new_samples: list) -> tuple[list, int]:
+    def _merge_rehearsal(self, new_samples: list, excluded: set[str]) -> tuple[list, int]:
         """Merge new samples with rehearsal buffer.
 
         Args:
@@ -335,6 +344,19 @@ class DataPipeline:
         buffer = load_rehearsal_buffer(buffer_path)
         self._log(f"  Loaded {len(buffer.samples)} samples from rehearsal buffer")
 
+        blocked = excluded | {s.output.strip() for s in new_samples}
+        buffer.samples = [s for s in buffer.samples if s.output.strip() not in blocked]
+        # Normalize portable rehearsal rows to the pipeline's sample schema.
+        from afs_scawful.generators.base import TrainingSample
+        buffer.samples = [TrainingSample.from_dict(s.to_dict()) for s in buffer.samples]
+        if self.config.extract_entities:
+            self._extract_entities(buffer.samples)
+        if self.config.score_quality:
+            self._score_quality(buffer.samples)
+            buffer.samples = [
+                s for s in buffer.samples if s.quality_score >= self.config.min_quality_score
+            ]
+
         # Merge
         merged = buffer.merge_with_new_data(
             new_samples,
@@ -347,7 +369,7 @@ class DataPipeline:
 
     def _expand_tokenizer(self, samples: list) -> None:
         """Expand tokenizer vocabulary from samples."""
-        from afs.tokenizer import ASMTokenizer
+        from afs_scawful.tokenizer import ASMTokenizer
 
         # Load or create tokenizer
         if self.config.tokenizer_path and self.config.tokenizer_path.exists():
@@ -418,45 +440,65 @@ class DataPipeline:
 
     def _augment_samples(self, samples: list) -> list:
         """Apply augmentation to samples."""
-        from afs.generators.asm_augment import (
-            AsmAugmentConfig,
-            AsmAugmentGenerator,
-            Phase2AugmentConfig,
-            Phase2Augmenter,
-        )
+        from afs_scawful.generators.asm_augment import AsmAugmentConfig, AsmAugmentGenerator
+        from afs_scawful.sample import TrainingSample
 
-        result = list(samples)  # Keep originals
-
-        # Phase 1: Instruction paraphrasing
+        result = list(samples)
+        generator = None
         if self.config.apply_phase1_augment:
-            aug_config = AsmAugmentConfig(
+            generator = AsmAugmentGenerator(AsmAugmentConfig(
+                input_path=self.config.input_paths[0],
+                output_path=self.config.output_dir / "train.jsonl",
                 paraphrase_count=self.config.phase1_paraphrase_count,
-                include_original=False,  # We already have originals
-            )
-            generator = AsmAugmentGenerator(input_path=None, config=aug_config)
-
-            for sample in samples:
-                augmented = generator._augment_sample(sample)
-                result.extend(augmented)
-
-        # Phase 2: Register swap, address, style variations
-        if self.config.apply_phase2_augment:
-            augmenter = Phase2Augmenter(Phase2AugmentConfig())
-
-            for sample in samples:
-                augmented = augmenter.augment(sample)
-                result.extend(augmented)
-
+            ))
+        for sample in samples:
+            if sample.domain.lower() != "asm":
+                continue
+            metadata = {**sample._metadata, "parent_id": sample.sample_id}
+            if generator:
+                original = TrainingSample.from_dict(sample.to_dict())
+                original.metadata.update(metadata)
+                for variant in generator.generate_paraphrases(original):
+                    result.append(replace(
+                        sample, instruction=variant.instruction, source=variant.source,
+                        sample_id=variant.sample_id, _metadata=variant.metadata,
+                    ))
+            if self.config.apply_phase2_augment:
+                # Only change leading indentation. Register and address substitutions
+                # can silently change program behavior.
+                output = "".join(
+                    "    " + line[1:] if line.startswith("\t") else line
+                    for line in sample.output.splitlines(keepends=True)
+                )
+                if output != sample.output:
+                    result.append(replace(
+                        sample, output=output, sample_id=str(uuid4()), embedding=None,
+                        source=f"{sample.source}:indentation", _metadata=metadata,
+                    ))
         return result
 
     def _deduplicate(self, samples: list) -> list:
         """Deduplicate samples."""
+        path = self.config.tokenizer_path
         config = EncoderConfig(
-            tokenizer_path=self.config.tokenizer_path or (self.config.output_dir / "tokenizer"),
+            tokenizer_path=path if path and path.exists() else None,
             similarity_threshold=self.config.dedupe_threshold,
         )
-        processor = EncoderDataProcessor(config=config, tokenizer=self._tokenizer)
-        return processor.deduplicate(samples, keep="longest")
+        processor = EncoderDataProcessor(config=config)
+        # A fixed vocabulary may encode distinct operands as the same unknown
+        # token. Never collapse different numeric literals in assembly answers.
+        groups = {}
+        for sample in samples:
+            literals = ()
+            if sample.domain.lower() == "asm":
+                literals = tuple(re.findall(r"\$[0-9a-fA-F]+|%[01]+|\d+", sample.output))
+            groups.setdefault((sample.domain, literals), []).append(sample)
+        kept = {
+            id(row)
+            for group in groups.values()
+            for row in (group if len(group) == 1 else processor.deduplicate(group, keep="longest"))
+        }
+        return [row for row in samples if id(row) in kept]
 
     def _split_data(self, samples: list) -> dict[str, list]:
         """Split samples into train/val/test."""
@@ -465,11 +507,22 @@ class DataPipeline:
             val_ratio=self.config.val_ratio,
             test_ratio=self.config.test_ratio,
         )
-        result = splitter.split(samples)
+        # Keep identical answers together even when fuzzy deduplication is off.
+        groups = {}
+        for sample in samples:
+            groups.setdefault(sample.output.strip(), []).append(sample)
+        representatives = [group[0] for group in groups.values()]
+        result = splitter.split(representatives)
+        if representatives and not result.train and self.config.train_ratio > 0:
+            result.train.append((result.test or result.val).pop())
+
+        def expand(partition):
+            return [s for row in partition for s in groups[row.output.strip()]]
+
         return {
-            "train": result.train,
-            "val": result.val,
-            "test": result.test,
+            "train": expand(result.train),
+            "val": expand(result.val),
+            "test": expand(result.test),
         }
 
     def _export(self, splits: dict[str, list]) -> dict[str, Path]:
@@ -477,9 +530,6 @@ class DataPipeline:
         output_paths = {}
 
         for split_name, samples in splits.items():
-            if not samples:
-                continue
-
             for fmt in self.config.export_formats:
                 if fmt == "jsonl":
                     path = self.config.output_dir / f"{split_name}.jsonl"

@@ -16,32 +16,12 @@ description: Train, evaluate, and maintain the scawful-echo persona and related 
 - Keep responses conversational and grounded in known facts.
 
 ## Workflow
-1. Confirm which avatar track is in scope (echo, memory, muse).
-   - Use `~/src/lab/afs-scawful/docs/afs/avatar-models-comparison.md` for role intent.
-2. Locate the dataset pipeline.
-   - Use `~/src/training/docs/SCAWFUL_ECHO_V2.md` for the build script and mix.
-   - Default output: `~/src/training/datasets/scribe-corpus/mlx_data_scawful_echo_v2/`.
-3. Apply data prep rules and labels.
-   - Follow `~/src/training/docs/avatar_data_prep.md` for schema and labeling.
-4. Choose base model with tool-calling constraints in mind.
-   - Prefer Qwen 2.5 when tool calling is required.
-   - Treat Gemma 2 as tool-calling limited (see `~/src/training/docs/SCAWFUL_ECHO_AB_PLAN.md`).
-5. Run training and monitoring.
-   - Use `~/src/training/docs/avatar_training_ops.md` for watchers, alerts, and backups.
-6. Evaluate with a fixed rubric.
-   - Use persona fidelity, factual consistency, chat naturalness, and hallucination rate.
-   - Use `~/src/training/evals/avatar_text_prompt_pack.jsonl` for quick checks.
-7. Package and deploy.
-   - Convert with `~/src/tools/model-mgr/model-mgr` (GGUF/MLX).
-   - Deploy to LM Studio (preferred) or Ollama.
-
-## Knowledge References
-Consult the global knowledge base at `~/.context/knowledge/models/` for background:
-- Model portfolio (Echo lineage, Avatar family): `models/portfolio.md`
-- Training pipeline & quality scoring: `models/training-pipeline.md`
-- Dataset catalog (Echo v2-v4, repair seeds): `models/datasets.md`
-- Deployment workflows: `models/workflows.md`
-- Serving & routing (Avatar router): `models/serving.md`
+1. Identify the avatar track (echo, memory, muse) and actual consumer.
+2. Locate the dataset and current run configuration through `~/src/training/INDEX.md`; do not assume the v2 output is the active training input.
+3. Inspect the selected dataset schema, labels, and tool contract before preparing data.
+4. Choose models from measured voice and tool-use results for that consumer, rather than a fixed family default.
+5. Use the selected run's existing training, monitoring, conversion, and serving entry points within the authorized scope.
+6. Evaluate persona fidelity, factual consistency, chat naturalness, hallucinations, and required tool calls. Use `~/src/training/evals/avatar_text_prompt_pack.jsonl` for quick checks and consumer-specific gates for adoption.
 
 ## References
-- Read `references/sources.md` for source paths and anchors.
+Read [sources](references/sources.md) only for the selected task. Historical runs explain intent; current configurations and raw eval results establish readiness.

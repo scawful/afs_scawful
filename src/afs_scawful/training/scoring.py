@@ -21,8 +21,8 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from afs.discriminator.electra import ASMElectra
-    from afs.generators.asar_validator import AsarValidator
-    from afs.generators.base import TrainingSample
+    from afs_scawful.generators.asar_validator import AsarValidator
+    from afs_scawful.generators.base import TrainingSample
     from afs.knowledge.entity_extractor import EntityExtractor
 
 
@@ -159,7 +159,7 @@ class QualityScorer:
     def asar(self) -> AsarValidator:
         """Lazy load asar validator."""
         if self._asar is None:
-            from afs.generators.asar_validator import AsarValidator, AsarValidatorConfig
+            from afs_scawful.generators.asar_validator import AsarValidator, AsarValidatorConfig
 
             self._asar = AsarValidator(
                 AsarValidatorConfig(timeout=self.config.asar_timeout)
@@ -465,7 +465,7 @@ def score_jsonl(
     Returns:
         Statistics dict
     """
-    from afs.generators.base import TrainingSample
+    from afs_scawful.generators.base import TrainingSample
 
     # Load samples
     samples = []

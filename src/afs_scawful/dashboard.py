@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-from .cost_tracker import VultrCostTracker, InstanceCost
+from .cost_tracker import ESTIMATE_NOTE, RATE_WARNING, VultrCostTracker, InstanceCost
 from .budget import BudgetEnforcer, BudgetStatus
 
 
@@ -94,17 +94,19 @@ def render_dashboard(
         }.get(budget_status.status, "[?]")
 
         lines.extend([
-            f"Budget: ${budget_status.daily_cost:.2f} / $100.00 "
+            f"Estimated today UTC  ${budget_status.daily_cost:.2f} / ${budget_status.daily_limit:.2f} "
             f"({budget_status.daily_percent:.0f}%) {status_emoji}",
+            f"If unchanged through midnight  ${budget_status.projected_day_total:.2f}",
+            budget_status.message,
             "",
         ])
 
     # Instances
     if not costs:
-        lines.append("No active training instances.")
+        lines.append("No current AFS training instances found.")
         lines.append("")
     else:
-        lines.append(f"Active Instances: {len(costs)}")
+        lines.append(f"Listed instances  {len(costs)}")
         lines.append("-" * 70)
 
         for cost in costs:
@@ -119,13 +121,16 @@ def render_dashboard(
                 "",
                 f"  {cost.instance_name:20} {status_indicator}",
                 f"    Region:  {cost.region:10} Plan: {cost.plan}",
-                f"    Runtime: {cost.hours_running:.1f}h @ ${cost.hourly_rate:.2f}/h",
-                f"    Cost:    ${cost.total_cost:.2f}",
+                f"    Elapsed  {cost.hours_running:.1f}h at ${cost.hourly_rate:.4f}/h",
+                f"    Estimated since deployment  ${cost.total_cost:.2f}",
             ])
 
         lines.append("")
         lines.append("-" * 70)
-        lines.append(f"Total Cost: ${sum(c.total_cost for c in costs):.2f}")
+        lines.append(f"Estimated since deployment  ${sum(c.total_cost for c in costs):.2f}")
+    if any(c.rate_source == "reference-2025-01" for c in costs):
+        lines.append(RATE_WARNING)
+    lines.append(ESTIMATE_NOTE)
 
     lines.append("")
     lines.append("=" * 70)
@@ -136,7 +141,7 @@ def render_dashboard(
 def render_compact_status(costs: list[InstanceCost]) -> str:
     """Render compact single-line status."""
     if not costs:
-        return "No active instances"
+        return "No listed AFS instances"
 
     total_cost = sum(c.total_cost for c in costs)
     instance_summary = ", ".join(
@@ -144,7 +149,8 @@ def render_compact_status(costs: list[InstanceCost]) -> str:
         for c in costs
     )
 
-    return f"Total: ${total_cost:.2f} | {instance_summary}"
+    source = " · January 2025 rates" if any(c.rate_source == "reference-2025-01" for c in costs) else ""
+    return f"Estimated since deployment  ${total_cost:.2f}{source} | {instance_summary}"
 
 
 class Dashboard:
@@ -156,8 +162,8 @@ class Dashboard:
 
     def get_status(self) -> tuple[list[InstanceCost], BudgetStatus]:
         """Get current dashboard data."""
-        costs = self.tracker.get_instance_costs()
-        budget = self.enforcer.check_budget()
+        costs, summary = self.tracker.get_snapshot()
+        budget = self.enforcer.check_budget(summary)
         return costs, budget
 
     def render(self, compact: bool = False) -> str:
@@ -215,6 +221,13 @@ if __name__ == "__main__":
                     "daily_cost": budget.daily_cost,
                     "daily_percent": budget.daily_percent,
                     "status": budget.status,
+                    "daily_limit": budget.daily_limit,
+                    "hourly_estimate": budget.hourly_estimate,
+                    "projected_day_total": budget.projected_day_total,
+                    "historical_rates": budget.historical_rates,
+                    "estimate": True,
+                    "time_zone": "UTC",
+                    "coverage": ESTIMATE_NOTE,
                 },
                 "timestamp": datetime.now().isoformat(),
             }

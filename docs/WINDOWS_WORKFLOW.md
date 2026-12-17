@@ -263,6 +263,31 @@ Run an audit report:
 - current policy assumes the `5090` as the local training GPU; do not rely on a
   `5060 Ti` sidecar in the main workflow docs
 
+## EVA-02 fallback
+
+The second PC prioritizes games. Its light Scawfulbot fallback pauses for
+games under the Steam, Epic, Xbox and local games roots, including the
+separate Fortnite install on D. The guard looks at executable directory
+boundaries, so an archive named FortniteBackup does not count. To inspect
+the current decision without changing services, models or logs, use the
+following command on EVA-02.
+
+~~~powershell
+powershell.exe -NoProfile -NonInteractive -File C:\afs\scawfulbot_failover_guard.ps1 -CheckOnly
+~~~
+
+The result reports whether a game is running. The regular guard also waits
+for three consecutive clear checks before it restores the fallback. Use
+the normal guard only on its dedicated backend because it unloads all
+models on that server while gaming.
+
+Keep the editable C:\afs checkout in place. The release utility can switch
+the exact managed editable command to a verified wheel under the user's
+profile. It requires the previous launcher digest, preserves a byte-for-byte
+rollback and rejects custom launchers. Run the preview first. Verify native
+Unicode source lookup and retrieval after an edit through the normal afs
+command. EVA-02 has no shared D:\src context or background sync job.
+
 ## Training Task Control
 
 ```cmd

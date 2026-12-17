@@ -543,12 +543,10 @@ class ToolExecutor:
         if not sandbox:
             return {"success": False, "error": f"Sandbox not found: {sandbox_id}"}
 
-        full_path = sandbox.worktree_path / file_path
-        if not full_path.exists():
-            return {"success": False, "error": f"File not found: {file_path}"}
-
         try:
-            content = full_path.read_text()
+            content = self.sandbox_manager.get_file(sandbox_id, file_path)
+            if content is None:
+                return {"success": False, "error": f"File not found: {file_path}"}
             return {"success": True, "content": content}
         except Exception as e:
             return {"success": False, "error": str(e)}

@@ -14,9 +14,9 @@ from fastapi.responses import StreamingResponse
 
 from afs.history import log_event
 from afs_scawful.moe.router import MoERouter, RouterConfig
-from afs.gateway.backends import BackendManager
+from afs_scawful.gateway.backends import BackendManager
 from pydantic import BaseModel, Field
-from afs.gateway.models import (
+from afs_scawful.gateway.models import (
     ChatChoice,
     ChatRequest,
     ChatResponse,

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 
 import pytest
 
@@ -100,7 +99,7 @@ def test_hostd_model_inventory_exposes_hashes_by_model_key(monkeypatch: pytest.M
 
 
 def test_hostd_status_surface(monkeypatch: pytest.MonkeyPatch) -> None:
-    fastapi = pytest.importorskip("fastapi")
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from afs_scawful.windows.hostd import create_app
 
@@ -116,3 +115,29 @@ def test_hostd_status_surface(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = response.json()
     assert payload["server"]["running"] is True
     assert payload["loaded"][0]["identifier"] == "oracle-fast"
+
+
+def test_windows_identity_scope_never_reads_unrelated_models(monkeypatch):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from afs_scawful.windows.hostd import create_app
+
+    approved = {"modelKey": "rtc", "path": "models/rtc.gguf"}
+    inventory = [approved, {"modelKey": "private", "path": "unrelated.gguf"}]
+    reads = []
+
+    def identify(row):
+        reads.append(row["path"])
+        return dict(row, sha256="b" * 64)
+
+    monkeypatch.setattr(lmstudio, "resolve_lms_path", lambda lms_path=None: "lms")
+    monkeypatch.setattr(lmstudio, "available_models", lambda **kw: inventory)
+    monkeypatch.setattr(lmstudio, "model_with_file_identity", identify)
+    client = TestClient(create_app())
+    path = "/v1/lmstudio/models?include_sha256=true&model_key="
+    assert client.get(path + "rtc").json()["model_sha256"]["rtc"] == "b" * 64
+    assert client.get(path + "not-listed").json()["models"] == []
+    assert client.get(path + "..%2Fignored").json()["models"] == []
+    inventory.append({"modelKey": "rtc", "path": "ambiguous.gguf"})
+    assert client.get(path + "rtc").json()["model_sha256"] == {}
+    assert reads == ["models/rtc.gguf"]

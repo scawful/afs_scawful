@@ -380,3 +380,71 @@ class TestProperties:
             )
 
             assert 0.0 <= sample.quality_score <= 1.0
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_training_only_transforms(tmp_path, monkeypatch, split):
+    raw = tmp_path / "raw.jsonl"
+    buffer = tmp_path / "buffer.jsonl"
+    rows = [
+        dict(instruction=f"Write a routine to load {i}", output=f"\tLDA #{i}\n\tRTS",
+             domain="asm", sample_id=str(i), source="fixture", quality_score=0.8)
+        for i in range(10)
+    ]
+    raw.write_text("\n".join(map(json.dumps, rows)))
+    buffer.write_text("\n".join(map(json.dumps, [
+        *rows, dict(rows[0], output="NOP", source="replay", sample_id="replay"),
+    ])))
+    pipeline = DataPipeline(PipelineConfig(
+        input_paths=[raw], output_dir=tmp_path, rehearsal_buffer_path=buffer,
+        split_data=split, deduplicate=False, score_quality=False, extract_entities=False,
+        phase1_paraphrase_count=1,
+    ))
+    fitted = set()
+    fit = pipeline._expand_tokenizer
+
+    def capture(samples):
+        fitted.update(s.sample_id for s in samples)
+        fit(samples)
+
+    monkeypatch.setattr(pipeline, "_expand_tokenizer", capture)
+    result = pipeline.run()
+    parts = {k: list(map(json.loads, p.read_text().splitlines()))
+             for k, p in result.output_paths.items()}
+    train = parts["train_jsonl" if split else "all_jsonl"]
+    held = parts.get("val_jsonl", []) + parts.get("test_jsonl", [])
+    assert len(held) == (2 if split else 0)
+    assert all(s["source"] == "fixture" for s in held)
+    assert result.rehearsal_count == 1 and "replay" in fitted
+    assert fitted.isdisjoint(s["sample_id"] for s in held)
+    parents = [s["_metadata"]["parent_id"] for s in train if "parent_id" in s["_metadata"]]
+    assert len(parents) == result.augmented_count == (17 if split else 21)
+    assert set(parents) == fitted
+    assert result.output_count == len(train) + len(held)
+
+
+def test_dedup_keeps_distinct_assembly_operands(tmp_path):
+    pipeline = DataPipeline(PipelineConfig(output_dir=tmp_path))
+    samples = [
+        TrainingSample(instruction="Load", output=f"LDA #{i}\nRTS", domain="asm")
+        for i in (1, 2, 1)
+    ]
+    assert pipeline._deduplicate(samples) == samples[:2]
+
+
+def test_pipeline_cli_export_and_status(tmp_path, sample_jsonl_file):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    cli = Path(__file__).resolve().parents[1] / "src/afs_scawful/cli/pipeline.py"
+    subprocess.run([
+        sys.executable, str(cli), "run", "--input", str(sample_jsonl_file),
+        "--output", str(tmp_path), "--skip-dedupe", "--skip-scoring",
+        "--skip-entities", "--skip-vocab", "--quiet",
+    ], check=True)
+    status = subprocess.check_output([
+        sys.executable, str(cli), "status", "--dir", str(tmp_path),
+    ], text=True)
+    assert "Output samples: 10" in status
+    assert len((tmp_path / "train.jsonl").read_text().splitlines()) == 8

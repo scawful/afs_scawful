@@ -26,13 +26,30 @@ headless episode and never target scawful's `oos-rc-play` session.
    vanilla-only. `SYMBOLS_LOAD` accepts `.mlb` or supported JSON; symbol export
    lives at `Scripts/Generate/export_symbols.py`.
 5. Run the required changed behavior/control or save/reopen check within the
-   accepted bounds. Retain failures and fixture limits. Release only owned
-   resources through the current helper after exit/cleanup verification.
+   accepted bounds. Retain failures and fixture limits. Stop every Mesen2
+   instance you launched by its recorded PID and confirm with `pgrep` that none
+   remain, then release only owned resources through the current helper.
 
 Use existing repro/state-library features before writing another driver.
 Retry after a changed input, implementation or hypothesis. If native ownership
 is blocked, continue source/offline work in scope; wait for its resolver when
 nothing useful remains.
+
+## Paused checkpoint admission
+
+Warm the debugger and pause **before** loading an earned paused checkpoint. Then
+load it and observe STATE, CPU, frame, WRAM and SRAM without another PAUSE. On
+Step-backed Mesen2-OOS builds, PAUSE sent to an already paused debugger can execute
+an instruction while the PPU frame stays unchanged. Use the current API's observed
+paused state before deciding whether a capture needs PAUSE. Preserve strict CPU
+and memory checks; do not normalize active stack differences or repair the state.
+
+Disk status can lag a fast startup. Bind the owned PID, socket, process lifetime
+and live ROM first. If the selected authority helper needs refreshed disk status,
+use a bounded read-only readiness wait and retain its preimage. A recognized
+startup placeholder is a reason to wait, never an accepted ROM identity; any
+other mismatched identity must refuse. Bind health/form checks to the actual
+supplied save and native spawn behavior rather than assuming a full-health fixture.
 
 ## Endpoint and API references
 

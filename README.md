@@ -15,6 +15,7 @@ repo.
 - **Legacy command surfaces:** model, gateway, benchmark, and training commands
   that should not ship in core `afs` by default.
 - **Policies:** Guidelines and rules for agent behavior.
+- **Sprite art:** [Sprite Workshop for Oracle and Christmas](docs/afs/sprite-workshop-oracle.md).
 
 ## Usage
 

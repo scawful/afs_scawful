@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from .base import BaseGenerator, GenerationResult, TrainingSample, write_jsonl
 
 if TYPE_CHECKING:
-    from afs.generators.cot.client import LLMClient
+    from afs_scawful.generators.cot.client import LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -500,7 +500,7 @@ class CurriculumGenerator(BaseGenerator):
     def _get_client(self, provider: ProviderConfig) -> LLMClient:
         """Get or create LLM client for provider."""
         if provider.name not in self._clients:
-            from afs.generators.cot.client import get_client
+            from afs_scawful.generators.cot.client import get_client
 
             kwargs = {"model": provider.model}
             if provider.api_key:
