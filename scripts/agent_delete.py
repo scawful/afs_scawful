@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import time
@@ -9,6 +10,8 @@ from pathlib import Path
 
 
 TRASH_ROOT = Path(os.environ.get("AGENT_TRASH_ROOT", "~/Archives/agent-trash")).expanduser()
+ORACLE_RUNS = Path.home() / "src/hobby/oracle-of-secrets-scratch"
+ORACLE_QUEUE = Path.home() / ".context/projects/oracle-of-secrets/scratchpad/handoffs/coordination_efficiency_2026-11-05/QUEUE.md"
 MANIFEST = TRASH_ROOT / "manifest.jsonl"
 APPROVAL_FILE = Path(
     os.environ.get("AGENT_DELETE_APPROVAL_FILE", "~/.config/agent-tools/delete_approval.json")
@@ -57,6 +60,33 @@ def resolve_path(path: str) -> Path:
     return Path(path).expanduser().absolute()
 
 
+def oracle_run_hold(path: Path) -> str | None:
+    """Protect outstanding Oracle worker evidence even when the cleanup list is stale."""
+    try:
+        rel = path.resolve().relative_to(ORACLE_RUNS.resolve())
+    except ValueError:
+        return None
+    if not rel.parts:
+        return "Oracle scratch root contains live work"
+    match = re.fullmatch(r"(?:agy|astra)-queue(\d+)-\d{8}(?:T\d{6}Z)?", rel.parts[0])
+    if not match:
+        return None
+    row = match[1]
+    try:
+        entries = [line.split("|") for line in ORACLE_QUEUE.read_text().splitlines()
+                   if re.match(rf"^\|\s*{row}\s*\|", line)]
+    except OSError:
+        return f"cannot verify Oracle queue row {row}"
+    if not entries:
+        return None  # historical rows can move into the queue archive
+    if len(entries) != 1 or len(entries[0]) != 8:
+        return f"ambiguous Oracle queue row {row}"
+    decision, _, status = (cell.strip().upper() for cell in entries[0][4:7])
+    if status.startswith("RUNNING") or decision.startswith(("PLANNED", "MERGE-READY", "FIX-READY")):
+        return f"Oracle row {row} is active or awaiting review or landing"
+    return None
+
+
 def refuse_trash_target(path: Path) -> str | None:
     """Return a human-readable refusal reason for unsafe trash targets."""
     # Avoid catastrophic moves (e.g. moving $HOME into the trash).
@@ -73,7 +103,7 @@ def refuse_trash_target(path: Path) -> str | None:
     if path == MANIFEST.expanduser().absolute():
         return "refusing to trash the trash manifest"
 
-    return None
+    return oracle_run_hold(path)
 
 
 def is_within_trash(path: Path) -> bool:

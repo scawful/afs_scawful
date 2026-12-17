@@ -9,7 +9,7 @@ import subprocess
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Literal
 import uuid
 
@@ -144,11 +144,14 @@ class WorktreeManager:
         if not sandbox:
             raise ValueError(f"Unknown sandbox: {sandbox_id}")
 
-        target_path = sandbox.worktree_path / file_path
+        target_path = self.file_path(sandbox_id, file_path)
+
+        # Validate the backup before modifying either file. A planted backup
+        # symlink must not redirect writes outside this episode.
+        backup_path = self.file_path(sandbox_id, str(Path(file_path).with_suffix(Path(file_path).suffix + ".bak")))
 
         # Create backup if file exists
         if create_backup and target_path.exists():
-            backup_path = target_path.with_suffix(target_path.suffix + ".bak")
             shutil.copy2(target_path, backup_path)
 
         # Ensure parent directory exists
@@ -165,11 +168,44 @@ class WorktreeManager:
         if not sandbox:
             return None
 
-        target_path = sandbox.worktree_path / file_path
+        target_path = self.file_path(sandbox_id, file_path)
         if not target_path.exists():
             return None
 
         return target_path.read_text()
+
+    def file_path(self, sandbox_id: str, file_path: str) -> Path:
+        """Resolve an episode-local regular file, without accepting link aliases.
+
+        This protects supported file helpers from static path escapes. It is
+        not an OS sandbox or protection against concurrent ancestor replacement.
+        The worktree registry/configuration must remain trusted host state.
+        """
+        sandbox = self._active_sandboxes.get(sandbox_id)
+        if sandbox is None:
+            raise ValueError(f"Unknown sandbox: {sandbox_id}")
+        if not isinstance(file_path, str) or not file_path or "\x00" in file_path:
+            raise ValueError("Sandbox file path must be a nonempty relative path")
+        relative = Path(file_path)
+        parts = file_path.split("/")
+        if (relative.is_absolute() or PureWindowsPath(file_path).drive or "\\" in file_path
+                or any(part in {"", ".", ".."} or part.casefold() == ".git" for part in parts)):
+            raise ValueError("Sandbox file path must stay within its episode and exclude .git")
+        if sandbox.worktree_path.is_symlink():
+            raise ValueError("Sandbox root must not be a symlink")
+        root = sandbox.worktree_path.resolve(strict=True)
+        target = root / relative
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError("Sandbox file path must not contain symlinks")
+        if not target.resolve().is_relative_to(root):
+            raise ValueError("Sandbox file path escapes its episode")
+        if target.exists():
+            if not target.is_file() or target.stat().st_nlink != 1:
+                raise ValueError("Sandbox target must be an unshared regular file")
+        return target
 
     def list_modified_files(self, sandbox_id: str) -> list[str]:
         """List files that have been modified in the sandbox."""
@@ -231,72 +267,18 @@ class WorktreeManager:
         sandbox_id: str,
         keep_on_error: bool = True,
     ) -> bool:
+        """Retain worktrees until a reviewed exit plan authorizes disposal.
+
+        Legacy cleanup force-removed dirty worktrees, deleted branches, and even
+        erased directories after Git failure. This compatibility entry point now
+        refuses disposal. Use ``afs worktrees report --all`` for an exit plan.
+        No timestamp, model tool call, or error status grants discard permission.
         """
-        Remove a sandbox worktree and branch.
-
-        Args:
-            sandbox_id: ID of the sandbox to remove
-            keep_on_error: If True, don't delete on error status
-
-        Returns:
-            True if cleanup successful
-        """
-        sandbox = self._active_sandboxes.get(sandbox_id)
-        if not sandbox:
-            return False
-
-        if keep_on_error and sandbox.status == "error":
-            return False
-
-        try:
-            # Remove worktree
-            subprocess.run(
-                ["git", "worktree", "remove", str(sandbox.worktree_path), "--force"],
-                cwd=self.config.oracle_repo,
-                check=True,
-                capture_output=True,
-            )
-
-            # Delete branch
-            subprocess.run(
-                ["git", "branch", "-D", sandbox.branch_name],
-                cwd=self.config.oracle_repo,
-                check=True,
-                capture_output=True,
-            )
-
-            del self._active_sandboxes[sandbox_id]
-            return True
-
-        except subprocess.CalledProcessError:
-            # Force cleanup if git commands fail
-            if sandbox.worktree_path.exists():
-                shutil.rmtree(sandbox.worktree_path, ignore_errors=True)
-
-            if sandbox_id in self._active_sandboxes:
-                del self._active_sandboxes[sandbox_id]
-
-            return True
+        return False
 
     def cleanup_stale(self) -> int:
-        """
-        Remove sandboxes older than cleanup_after_hours.
-
-        Returns:
-            Number of sandboxes cleaned up
-        """
-        now = datetime.now()
-        stale_ids = []
-
-        for sandbox_id, sandbox in self._active_sandboxes.items():
-            age_hours = (now - sandbox.created_at).total_seconds() / 3600
-            if age_hours > self.config.cleanup_after_hours:
-                stale_ids.append(sandbox_id)
-
-        for sandbox_id in stale_ids:
-            self.cleanup_sandbox(sandbox_id, keep_on_error=False)
-
-        return len(stale_ids)
+        """Age alone is not abandonment. Automatic disposal is disabled."""
+        return 0
 
     def list_sandboxes(self) -> list[Sandbox]:
         """List all active sandboxes."""
