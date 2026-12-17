@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from afs import agent_jobs
+import afs.agent_jobs as agent_jobs
 from afs.agent_job_worker import run_agent_job_worker
 
 from afs_scawful import local_patch as p

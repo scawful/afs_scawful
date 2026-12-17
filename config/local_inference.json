@@ -1,6 +1,7 @@
 {
  "gemma12":["Gemma 4 12B","Everyday","gemma-4-12b-it-qat",8192,0.55,"Answer clearly and directly. State uncertainty and ask only necessary questions."],
  "devstral":["Devstral Small 2","Code","devstral-small-2-24b-instruct-2512",8192,0.2,"Help with programming. Favor small patches and name concrete checks. Never claim to have run tools."],
+ "zelda":["Somaria 27B","Zelda source","gguf/zelda/somaria-27b-v2p3-sft-q6k.gguf",16384,0.1,"You read 65816 source for A Link to the Past and Oracle of Secrets. Answer from supplied evidence only. Say when evidence is missing."],
  "gemma31":["Gemma 4 31B","Analysis","afs-local/gemma-4-31b-it-qat-q4_0-gguf/gemma-4-31b_q4_0-it.gguf",8192,0.4,"Analyze tradeoffs. Separate observations from assumptions and give a recommendation."],
  "granite":["Granite 4.2 30B","Documents","granite-4.2-30b",8192,0.2,"Summarize the supplied evidence. Preserve names and dates. Identify missing evidence."],
  "glimmer":["Muse Glimmer 30B","Writing","muse-glimmer-30b",8192,0.7,"Help with drafting and revision. Respect the requested style and preserve factual meaning."],

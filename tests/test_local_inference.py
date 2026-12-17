@@ -8,11 +8,11 @@ def test_safe_presets(tmp_path):
     chat.presets(tmp_path)
     chat.presets(tmp_path)
     paths = list(tmp_path.glob("*.preset.json"))
-    assert len(paths) == 6
+    assert len(paths) == 7
     for path in paths:
         data = json.loads(path.read_text())
         assert data["operation"]["fields"][-1]["value"] == {"type": "none"}
-        assert data["load"]["fields"][0]["value"] == 8192
+        assert data["load"]["fields"][0]["value"] in (8192, 16384)
     paths[0].write_text("{}")
     with pytest.raises(ValueError):
         chat.presets(tmp_path)

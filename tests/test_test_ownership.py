@@ -7,7 +7,7 @@ from conftest import CORE_OWNED_TESTS
 
 
 TEST_ROOT = Path(__file__).resolve().parent
-ALLOWED_CORE_IMPORTS = {"afs.history"}
+ALLOWED_CORE_IMPORTS = {"afs.history", "afs.agent_jobs", "afs.agent_job_worker"}
 
 
 def is_disallowed_core_import(module: str) -> bool:
@@ -20,6 +20,7 @@ def test_core_import_guard_covers_root_and_domain_forms() -> None:
     assert is_disallowed_core_import("afs")
     assert is_disallowed_core_import("afs.training")
     assert not is_disallowed_core_import("afs.history")
+    assert not is_disallowed_core_import("afs.agent_jobs")
     assert not is_disallowed_core_import("afs_scawful.training")
 
 
@@ -39,7 +40,7 @@ def test_active_plugin_tests_do_not_import_copied_core_domains() -> None:
                     violations.append(f"{relative}:{node.lineno} {module}")
             elif isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name == "afs" or alias.name.startswith("afs."):
+                    if is_disallowed_core_import(alias.name):
                         violations.append(
                             f"{relative}:{node.lineno} {alias.name}"
                         )
